@@ -2,6 +2,18 @@
 
 [Open Circuitbend](https://generalgroovy.github.io/circuitbend/). Create procedural images, transform imported media, combine effects, and export the result. Processing runs locally in your browser.
 
+## Architecture and design
+
+A frame takes the same route through the effects rack whether it started as a photograph, a video frame or a mathematical pattern.
+
+1. **Choose a source.** `src()` in [main.js](main.js) selects the image, video or source canvas. Generators such as those in [Math Lab](mathlab.js) can feed the same pipeline as imported media.
+2. **Apply the rack.** `mods()` updates the live parameters. `effectiveState()` derives the settings for the current pass, so bypassing a group can leave the user’s values intact. `draw()` works through intermediate canvases and keeps a dry copy when the mix needs it.
+3. **Render for the destination.** [The advanced controls](advanced.js) limit the live pixel budget. `exportFullResolution()` temporarily renders at full size within the export limit and restores the working buffers before the asynchronous PNG callback. A slow encode cannot restore an older preview over a newer edit.
+
+**What travels with a project?** [Project restore](project.js) distinguishes generator settings, an embedded baked PNG and an external file. Keeping external media out of the JSON makes projects smaller, at the cost of selecting that file again on another machine.
+
+[Media checks](tests/media.mjs) · [Export checks](tests/export.mjs) · [Source map](#source-map)
+
 ## Start with one workflow
 
 1. Start in **Source**: choose a generator and render style, then **Generate** or **New variation**. A generated preview is ready on first visit. **Open media** accepts your image or video instead; imported files stay local.
@@ -87,7 +99,7 @@ A focused browser pass:
 | `main.js` | Generator/effects engine, media loading, animation, recording |
 | `advanced.js`, `advanced.css` | Source presets, palettes, compositing, scale/output, rack controls |
 | `webview.js`, `webview.css` | Compact presentation and render-mode extensions |
-| `mathlab.js`, `mathlab.css` | Mathematical generators and their controls |
+| `mathlab.js`, `mathview.css` | Mathematical generators and their controls |
 | `streamlined.js`, `streamlined.css` | Task navigation, quick controls, focus/full workspace |
 | `preview-window.js`, `preview-window.css` | Pinned/floating/pop-out preview |
 | `project.js` | Project version 6 serialization, restore and module loading |
