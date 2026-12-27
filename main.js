@@ -62,17 +62,46 @@ function rnd(){return fxRandom()}
 function coordNoise(x,y,z=0){const n=hash32(`${seedEl.value}|${promptEl.value}|${x}|${y}|${z}`);return(n>>>0)/4294967295}
 function download(name,href){const a=document.createElement('a');a.download=name;a.href=href;a.click()}
 function snapshot(){return{base:{...base},s:{...s},groupEnabled:{...groupEnabled},prompt:promptEl.value,seed:seedEl.value,fxSeed:fxSeed.value,fxMix}}
-function pushUndo(){undoStack.push(snapshot());if(undoStack.length>40)undoStack.shift()}
+function syncUndo(){
+  const button=$('undoBtn');
+  button.disabled=undoStack.length===0;
+  button.title=button.disabled?'Nothing to undo':'Undo the last settings change';
+}
+function pushUndo(){undoStack.push(snapshot());if(undoStack.length>40)undoStack.shift();syncUndo()}
+function undoChange(){
+  if(!undoStack.length)return;
+  const previous=undoStack.pop();
+  restoreSnapshot(previous);
+  syncUndo();
+}
 function restoreSnapshot(x){if(!x)return;stopAllSweeps();base={...defaults,...x.base};s={...defaults,...x.s};groupEnabled={...groupEnabled,...x.groupEnabled};if(x.prompt!=null)promptEl.value=x.prompt;if(x.seed!=null)seedEl.value=x.seed;if(x.fxSeed!=null)fxSeed.value=x.fxSeed;setFxMix(x.fxMix);sync(true);renderStaticIfNeeded()}
 function setFxMix(value){fxMix=typeof value==='number'&&Number.isFinite(value)?clamp(value,0,1):1;window.circuitbendWorkspace?.syncMix?.()}
 
 function initState(resetGroups=false){s={...defaults};base={...defaults};for(const k in ranges){rate[k]=0;lfo[k]={mode:'off',amt:0,hz:1};if(!sweep[k])sweep[k]={timer:null,dir:0}}if(resetGroups||!Object.keys(groupEnabled).length)for(const [name,keys] of groups){groupEnabled[name]=true;for(const k of keys)keyGroup[k]=name}}
 function build(){controls.innerHTML='';for(const [name,keys] of groups){const g=document.createElement('section');g.className='group';g.dataset.group=name;g.innerHTML=`<div class="groupHead"><h2>${name}</h2><button type="button" data-bypass="${name}">Bypass</button></div>`;keys.forEach(k=>g.appendChild(control(k)));controls.appendChild(g)}sync(true)}
 function control(k){if(typeof defaults[k]==='boolean'){const l=document.createElement('label');l.className='check';l.innerHTML=`<input type="checkbox" data-bool="${k}"> ${label(k)}`;return l}const[min,max,step]=ranges[k],d=document.createElement('div');d.className='ctrl';d.innerHTML=`<label>${label(k)}</label><span class="val" id="v-${k}">0</span><input type="range" min="${min}" max="${max}" step="${step}" data-k="${k}"><div class="mini"><input title="change per second" type="number" step=".01" value="0" data-rate="${k}"><select title="LFO" data-mode="${k}"><option>off</option><option>sine</option><option>tri</option><option>square</option><option>noise</option><option>beat</option></select><input title="LFO amount" type="number" step=".01" value="0" data-amt="${k}"></div><div class="sweep"><button type="button" data-sweep="${k}" data-dir="1">L→R</button><button type="button" data-sweep="${k}" data-dir="-1">R→L</button><input title="jump size" type="number" step="${step}" value="${step}" data-jump="${k}"><input title="change interval ms" type="number" min="16" step="10" value="120" data-ms="${k}"></div>`;return d}
-controls.addEventListener('pointerdown',e=>{if(e.target.dataset.k||e.target.dataset.bool)pushUndo()},{capture:true});
+// Number fields forward input to their slider. Save once on the first real edit.
+let editingParam=null;
+controls.addEventListener('input',e=>{
+  const {k,bool}=e.target.dataset;
+  if(k&&k!==editingParam&&+e.target.value!==base[k]){
+    pushUndo();
+    editingParam=k;
+  }
+  if(bool&&e.target.checked!==base[bool])pushUndo();
+});
+for(const event of ['change','focusout','pointercancel']){
+  controls.addEventListener(event,()=>{editingParam=null});
+}
 controls.addEventListener('input',e=>{const k=e.target.dataset.k,b=e.target.dataset.bool;if(k)setParam(k,+e.target.value,true);if(b){base[b]=s[b]=e.target.checked}if(e.target.dataset.rate)rate[e.target.dataset.rate]=+e.target.value||0;if(e.target.dataset.mode)lfo[e.target.dataset.mode].mode=e.target.value;if(e.target.dataset.amt)lfo[e.target.dataset.amt].amt=+e.target.value||0;sync(false);renderStaticIfNeeded()});
 controls.addEventListener('click',e=>{if(e.target.dataset.sweep)toggleSweep(e.target.dataset.sweep,+e.target.dataset.dir);if(e.target.dataset.bypass)toggleGroup(e.target.dataset.bypass)});
-function toggleGroup(name,forced){groupEnabled[name]=forced==null?!groupEnabled[name]:!!forced;sync(false);renderStaticIfNeeded()}
+function toggleGroup(name,forced){
+  const enabled=forced==null?!groupEnabled[name]:!!forced;
+  if(enabled===groupEnabled[name])return;
+  pushUndo();
+  groupEnabled[name]=enabled;
+  sync(false);renderStaticIfNeeded();
+}
 function setParam(k,value,setBase=false){if(ranges[k])value=clamp(value,ranges[k][0],ranges[k][1]);s[k]=value;if(setBase)base[k]=value}
 function toggleSweep(k,dir){if(sweep[k]?.timer&&sweep[k].dir===dir){stopSweep(k);sync(false);return}stopSweep(k);const[min,max]=ranges[k];setParam(k,dir>0?min:max,true);const msInput=document.querySelector(`[data-ms="${k}"]`),jumpInput=document.querySelector(`[data-jump="${k}"]`);const tick=()=>{const ms=Math.max(16,+(msInput?.value||120)),jump=Math.max(paramStep(k),Math.abs(+(jumpInput?.value||paramStep(k))));let next=base[k]+dir*jump;if(next>max)next=min;if(next<min)next=max;setParam(k,next,true);sync(false);renderStaticIfNeeded();clearInterval(sweep[k].timer);sweep[k].timer=setInterval(tick,ms)};sweep[k]={timer:setInterval(tick,Math.max(16,+(msInput?.value||120))),dir};sync(false);renderStaticIfNeeded()}
 function stopSweep(k){if(sweep[k]?.timer)clearInterval(sweep[k].timer);sweep[k]={timer:null,dir:0}}
@@ -186,11 +215,16 @@ function hslToRgb(h,ss,l){let r,g,b;if(ss===0)r=g=b=l;else{const f=(p,q,t)=>{if(
 
 function applyPreset(name){pushUndo();stopAllSweeps();initState(false);Object.assign(base,presets[name]||{});Object.assign(s,base);sync(true);renderStaticIfNeeded()}
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>applyPreset(b.dataset.preset));
-$('generateBtn').onclick=startGenerated;$('variationBtn').onclick=()=>{seedEl.value=`${seedEl.value.replace(/-v\d+$/,'')}-v${1+(hash32(seedEl.value+Date.now())%999)}`;startGenerated()};$('asciiBtn').onclick=exportAscii;$('useOutputBtn').onclick=bakeOutput;
+$('generateBtn').onclick=startGenerated;$('variationBtn').onclick=()=>{
+  pushUndo();
+  seedEl.value=`${seedEl.value.replace(/-v\d+$/,'')}-v${1+(hash32(seedEl.value+Date.now())%999)}`;
+  startGenerated(false);
+};
+$('asciiBtn').onclick=exportAscii;$('useOutputBtn').onclick=bakeOutput;
 $('playBtn').onclick=()=>{if(!ready)return;if(media==='video'){if(video.paused){video.play().catch(()=>{});playing=true}else{video.pause();playing=false}}else playing=!playing;loopStart();sync(false);renderStaticIfNeeded()};
 $('stillBtn').onclick=()=>{playing=false;if(media==='video')video.pause();renderStaticIfNeeded();sync(false)};
 $('fullBtn').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('app').requestFullscreen();$('reflowBtn').onclick=()=>window.dispatchEvent(new Event('resize'));
-$('undoBtn').onclick=()=>restoreSnapshot(undoStack.pop());$('resetBtn').onclick=()=>{pushUndo();stopAllSweeps();initState(false);sync(true);renderStaticIfNeeded()};
+$('undoBtn').onclick=undoChange;$('resetBtn').onclick=()=>{pushUndo();stopAllSweeps();initState(false);sync(true);renderStaticIfNeeded()};
 $('randomBtn').onclick=()=>rand(.35);$('chaosBtn').onclick=()=>rand(1);$('disableAllBtn').onclick=()=>{pushUndo();for(const name in groupEnabled)groupEnabled[name]=false;sync(false);renderStaticIfNeeded()};$('enableAllBtn').onclick=()=>{pushUndo();for(const name in groupEnabled)groupEnabled[name]=true;sync(false);renderStaticIfNeeded()};
 $('snapBtn').onclick=()=>{if(!ready)return;try{download(media==='video'?'circuitbend-video-frame.png':'circuitbend-art.png',canvas.toDataURL('image/png'))}catch{mediaStatus('PNG export failed. Try a smaller preview size.',true)}};
 function rand(p){pushUndo();const r=mulberry32(hash32(`${fxSeed.value}|${Date.now()}|${p}`));for(const k in ranges){const[min,max]=ranges[k];setParam(k,+(min+r()*(max-min)*p).toFixed(2),true)}for(const k in defaults)if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.18*p;sync(true);renderStaticIfNeeded()}
@@ -199,7 +233,7 @@ $('loadPresetBtn').onclick=()=>{try{const x=JSON.parse(localStorage.getItem('cir
 quality.onchange=renderStaticIfNeeded;seedEl.onchange=()=>{if(media==='generated')startGenerated()};[genMode,genEngine,genMotion,genW,genH,cellSize,genSpeed].forEach(el=>el.onchange=()=>{if(media==='generated')startGenerated()});
 function toggleRecording(){if(recorder&&recorder.state==='recording'){recorder.stop();return}if(!canvas.captureStream||!window.MediaRecorder){alert('Canvas recording is not supported by this browser.');return}if(!ready){alert('Generate or load media first.');return}const stream=canvas.captureStream(Math.min(60,Math.max(1,s.fps))),types=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'],mimeType=types.find(t=>MediaRecorder.isTypeSupported?.(t))||'';recordChunks=[];recorder=new MediaRecorder(stream,mimeType?{mimeType,videoBitsPerSecond:8000000}:{videoBitsPerSecond:8000000});recorder.ondataavailable=e=>{if(e.data?.size)recordChunks.push(e.data)};recorder.onstop=()=>{const blob=new Blob(recordChunks,{type:recorder.mimeType||'video/webm'}),url=URL.createObjectURL(blob);download('circuitbend-recording.webm',url);setTimeout(()=>URL.revokeObjectURL(url),30000);$('recordBtn').classList.remove('recording');$('recordBtn').textContent='Record WebM';sync(false)};recorder.start(500);$('recordBtn').classList.add('recording');$('recordBtn').textContent='Stop recording';if(!playing){playing=true;loopStart()}sync(false)}
 $('recordBtn').onclick=toggleRecording;
-window.addEventListener('keydown',e=>{const active=document.activeElement;const tag=active?.tagName;if(['INPUT','TEXTAREA','SELECT','BUTTON','A','SUMMARY'].includes(tag)||active?.isContentEditable||e.defaultPrevented||e.altKey||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()!=='z'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();restoreSnapshot(undoStack.pop())}else if(e.code==='Space'){e.preventDefault();$('playBtn').click()}else if(e.key.toLowerCase()==='g')startGenerated();else if(e.key.toLowerCase()==='r')rand(.35);else if(e.key.toLowerCase()==='s')$('snapBtn').click()});
+window.addEventListener('keydown',e=>{const active=document.activeElement;const tag=active?.tagName;if(['INPUT','TEXTAREA','SELECT','BUTTON','A','SUMMARY'].includes(tag)||active?.isContentEditable||e.defaultPrevented||e.altKey||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()!=='z'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoChange()}else if(e.code==='Space'){e.preventDefault();$('playBtn').click()}else if(e.key.toLowerCase()==='g')startGenerated();else if(e.key.toLowerCase()==='r')rand(.35);else if(e.key.toLowerCase()==='s')$('snapBtn').click()});
 window.addEventListener('beforeunload',()=>{stopAllSweeps();if(recorder?.state==='recording')recorder.stop()});
 
 initState(true);build();sync(true);

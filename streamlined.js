@@ -161,7 +161,7 @@
     const mixValue=el('output',{id:'fxMixValue',for:'fxMix',text:`${Math.round(fxMix*100)}%`});
     let mixStart=null;
     const beginMix=()=>{if(mixStart===null)mixStart=snapshot()};
-    const finishMix=()=>{if(mixStart&&mixStart.fxMix!==fxMix){undoStack.push(mixStart);if(undoStack.length>40)undoStack.shift()}mixStart=null};
+    const finishMix=()=>{if(mixStart&&mixStart.fxMix!==fxMix){undoStack.push(mixStart);if(undoStack.length>40)undoStack.shift();window.circuitbendWorkspace?.syncUndo()}mixStart=null};
     mix.addEventListener('pointerdown',beginMix);
     mix.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))beginMix()});
     mix.addEventListener('input',()=>{beginMix();setFxMix(Number(mix.value)/100);renderStaticIfNeeded()});
@@ -175,7 +175,7 @@
     const active=byId('activeEffects');
     if(active){const details=el('details',{class:'previewEffects'});details.append(el('summary',{text:'Adjusted effects'}),active);status?.after(details)}
     const info=el('details',{id:'workspaceInfo',class:'workspaceInfo'});
-    info.innerHTML='<summary>How it works</summary><p>Generate a source or open your media. Choose an FX preset, then adjust FX mix. Save image captures the visible result as PNG. Undo restores the previous mix or parameter change.</p><p>Source options holds seed, size and motion. Math and Style go deeper into patterns, palettes and glyphs. Effects opens individual racks; Expert adds rate, LFO and sweep controls. Processing order is fixed.</p><p>Save project keeps editable settings, including workspace preferences. It does not include original imported media: keep those files too. Snapshots and saved looks stay in this browser.</p><p>Ctrl/Cmd+Enter: generate · Alt+1–5: workflow tabs · Space: playback outside controls.</p>';
+    info.innerHTML='<summary>How it works</summary><p>Generate a source or open your media. Choose an FX preset, then adjust FX mix. Save image captures the visible result as PNG. Try New variation for another pattern. Undo restores the previous seed, FX mix or effect settings.</p><p>Source options holds seed, size and motion. Math and Style go deeper into patterns, palettes and glyphs. Effects opens individual racks; Expert adds rate, LFO and sweep controls. Processing order is fixed.</p><p>Save project keeps editable settings, including workspace preferences. It does not include original imported media: keep those files too. Snapshots and saved looks stay in this browser.</p><p>Ctrl/Cmd+Enter: generate · Alt+1–5: workflow tabs · Space: playback outside controls.</p>';
     byId('moreActions')?.appendChild(info);
   }
 
@@ -220,6 +220,7 @@
     observer.observe(genEngine,{childList:true,subtree:true});observer.observe(genMode,{childList:true,subtree:true});
     applyPreviewPin();applyFocus();updateSummary();
     window.circuitbendWorkspace={
+      syncUndo,
       syncSource:()=>{copySelectOptions(genEngine,byId('quickEngine'));copySelectOptions(genMode,byId('quickMode'));updateSummary()},
       syncMix:()=>{const mix=byId('fxMix'),value=byId('fxMixValue');if(mix)mix.value=String(Math.round(fxMix*100));if(value)value.textContent=`${Math.round(fxMix*100)}%`},
       exportState:()=>({...state}),
