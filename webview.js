@@ -60,7 +60,98 @@
   function glyphString(mode){let chars=art.glyphSet==='custom'?(art.glyphChars||' .#@'):(glyphSets[art.glyphSet]||glyphSets.dense);if(mode==='braille')chars=glyphSets.braille;if(art.glyphInvert)chars=[...chars].reverse().join('');return chars||' .#@'}
   function glyphColor(br,r,g,b,pal,mode){if(mode==='ansi'||art.glyphColor==='source')return`rgb(${r},${g},${b})`;if(art.glyphColor==='palette')return pal[Math.min(pal.length-1,Math.floor(br*pal.length))];if(art.glyphColor==='green')return'#5cff79';if(art.glyphColor==='amber')return'#ffbf4a';if(art.glyphColor==='cyan')return'#62e6ff';return'#f3f4f6'}
   function drawPixelShape(x,y,w,h,color){const gap=Math.min(art.gap,Math.max(0,Math.min(w,h)/2-1)),xx=x+gap,yy=y+gap,ww=Math.max(1,w-gap*2),hh=Math.max(1,h-gap*2);sourceCtx.fillStyle=color;if(art.pixelShape==='circle'){sourceCtx.beginPath();sourceCtx.ellipse(xx+ww/2,yy+hh/2,ww/2,hh/2,0,0,Math.PI*2);sourceCtx.fill()}else if(art.pixelShape==='diamond'){sourceCtx.beginPath();sourceCtx.moveTo(xx+ww/2,yy);sourceCtx.lineTo(xx+ww,yy+hh/2);sourceCtx.lineTo(xx+ww/2,yy+hh);sourceCtx.lineTo(xx,yy+hh/2);sourceCtx.closePath();sourceCtx.fill()}else if(art.pixelShape==='hline')sourceCtx.fillRect(xx,yy+hh*.38,ww,Math.max(1,hh*.24));else if(art.pixelShape==='vline')sourceCtx.fillRect(xx+ww*.38,yy,Math.max(1,ww*.24),hh);else if(art.pixelShape==='cross'){sourceCtx.fillRect(xx,yy+hh*.38,ww,Math.max(1,hh*.24));sourceCtx.fillRect(xx+ww*.38,yy,Math.max(1,ww*.24),hh)}else sourceCtx.fillRect(xx,yy,ww,hh)}
-  function enhancedRender(c,desired){const grid=effectiveCell(c,desired),pal=paletteFor({...c,mode:'pixel'});sample.width=grid.cols;sample.height=grid.rows;sctx.imageSmoothingEnabled=true;sctx.imageSmoothingQuality=c.engine==='maze'?'high':'low';sctx.drawImage(sourceCanvas,0,0,grid.cols,grid.rows);const d=sctx.getImageData(0,0,grid.cols,grid.rows).data,chars=glyphString(desired);sourceCtx.save();sourceCtx.setTransform(1,0,0,1,0,0);sourceCtx.globalCompositeOperation='source-over';sourceCtx.globalAlpha=1;sourceCtx.clearRect(0,0,c.w,c.h);if(desired!=='pixel'){sourceCtx.fillStyle=art.asciiBg;sourceCtx.fillRect(0,0,c.w,c.h);sourceCtx.font=`${Math.max(5,grid.cell*.9)}px ui-monospace,SFMono-Regular,Consolas,monospace`;sourceCtx.textBaseline='top'}for(let y=0;y<grid.rows;y++)for(let x=0;x<grid.cols;x++){const i=(y*grid.cols+x)*4,r=d[i],g=d[i+1],b=d[i+2],raw=(r+g+b)/765,br=quant(raw+ditherDelta(x,y)),px=x*grid.cell,py=y*grid.cellH;if(desired==='pixel'){const q=Math.round(br*(art.toneSteps-1))/(art.toneSteps-1),mix=art.toneSteps<=4?pal[Math.min(pal.length-1,Math.floor(q*pal.length))]:`rgb(${Math.round(r*q/raw||0)},${Math.round(g*q/raw||0)},${Math.round(b*q/raw||0)})`;drawPixelShape(px,py,grid.cell,grid.cellH,mix)}else{const idx=Math.min(chars.length-1,Math.floor(br*(chars.length-1))),ch=chars[idx]||' ';if(desired==='hybrid'){sourceCtx.fillStyle=pal[Math.min(pal.length-1,Math.floor(br*pal.length))];sourceCtx.fillRect(px,py,grid.cell,grid.cellH);sourceCtx.fillStyle=br>.55?'#fff':'#05070a'}else sourceCtx.fillStyle=glyphColor(br,r,g,b,pal,desired);sourceCtx.fillText(ch,px,py)}}sourceCtx.restore();const out=byId('artReadout');if(out)out.textContent=`${grid.cols}×${grid.rows} cells · cell ${grid.cell}${grid.limited?' (auto-limited)':''}`;const status=byId('webStatus');if(status)status.textContent=`${desired} · ${c.engine} · ${c.w}×${c.h} · ${grid.total.toLocaleString()} cells`}
+  function enhancedRender(c,desired){
+    const grid = effectiveCell(c,desired);
+    const {cols, rows, cell} = grid;
+    if (sample.width !== cols || sample.height !== rows) {
+      sample.width = cols;
+      sample.height = rows;
+    } else {
+      // Transparent samples must never pick up the preceding frame.
+      sctx.clearRect(0,0,cols,rows);
+    }
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = c.engine === 'maze' ? 'high' : 'low';
+    sctx.drawImage(sourceCanvas,0,0,cols,rows);
+    const image = sctx.getImageData(0,0,cols,rows);
+
+    sourceCtx.save();
+    try {
+      sourceCtx.setTransform(1,0,0,1,0,0);
+      sourceCtx.globalCompositeOperation = 'source-over';
+      sourceCtx.globalAlpha = 1;
+      sourceCtx.clearRect(0,0,c.w,c.h);
+      paintCells(image,grid,desired,paletteFor({...c,mode:'pixel'}));
+    } finally {
+      sourceCtx.restore();
+    }
+
+    const out = byId('artReadout');
+    const info = `${cols}×${rows} cells · cell ${cell}${grid.limited?' (auto-limited)':''}`;
+    if (out && out.textContent !== info) out.textContent = info;
+    const status = byId('webStatus');
+    const summary = `${desired} · ${c.engine} · ${c.w}×${c.h} · ${grid.total.toLocaleString()} cells`;
+    if (status && status.textContent !== summary) status.textContent = summary;
+  }
+
+  function paintCells(image,grid,mode,palette){
+    const {cols, rows, cell, cellH} = grid;
+    const d = image.data;
+    const pixels = mode === 'pixel';
+    // Opaque squares can share one nearest-neighbour draw. Palette mapping,
+    // gaps, fractional edges and shaped cells still need individual drawing.
+    const batch = pixels && art.pixelShape === 'square' && art.gap === 0 &&
+                  art.toneSteps > 4 && Number.isInteger(cell);
+    const chars = pixels ? '' : glyphString(mode);
+    if (!pixels) {
+      sourceCtx.fillStyle = art.asciiBg;
+      sourceCtx.fillRect(0,0,sourceCanvas.width,sourceCanvas.height);
+      sourceCtx.font = `${Math.max(5,cell*.9)}px ui-monospace,SFMono-Regular,Consolas,monospace`;
+      sourceCtx.textBaseline = 'top';
+    }
+    for (let y=0; y<rows; y++) {
+      for (let x=0; x<cols; x++) {
+        const i = (y*cols+x)*4;
+        const r = d[i], g = d[i+1], b = d[i+2];
+        const raw = (r+g+b)/765;
+        const tone = quant(raw+ditherDelta(x,y));
+        const px = x*cell, py = y*cellH;
+        if (pixels) {
+          if (art.toneSteps <= 4) {
+            const color = palette[Math.min(palette.length-1,Math.floor(tone*palette.length))];
+            drawPixelShape(px,py,cell,cellH,color);
+            continue;
+          }
+          // Preserve the original RGB rounding order at half-byte boundaries.
+          const red = Math.round(r*tone/raw || 0);
+          const green = Math.round(g*tone/raw || 0);
+          const blue = Math.round(b*tone/raw || 0);
+          if (batch) {
+            d[i] = red; d[i+1] = green; d[i+2] = blue; d[i+3] = 255;
+          } else {
+            drawPixelShape(px,py,cell,cellH,`rgb(${red},${green},${blue})`);
+          }
+        } else {
+          const index = Math.min(chars.length-1,Math.floor(tone*(chars.length-1)));
+          if (mode === 'hybrid') {
+            sourceCtx.fillStyle = palette[Math.min(palette.length-1,Math.floor(tone*palette.length))];
+            sourceCtx.fillRect(px,py,cell,cellH);
+            sourceCtx.fillStyle = tone > .55 ? '#fff' : '#05070a';
+          } else {
+            sourceCtx.fillStyle = glyphColor(tone,r,g,b,palette,mode);
+          }
+          sourceCtx.fillText(chars[index] || ' ',px,py);
+        }
+      }
+    }
+    if (batch) {
+      // Reuse the sampled buffer. Let the canvas clip partial cells at the
+      // right and bottom instead of stretching them to fit the frame.
+      sctx.putImageData(image,0,0);
+      sourceCtx.imageSmoothingEnabled = false;
+      sourceCtx.drawImage(sample,0,0,cols*cell,rows*cellH);
+    }
+  }
 
   function clearSource(c,color='#05070b'){if(sourceCanvas.width!==c.w||sourceCanvas.height!==c.h){sourceCanvas.width=c.w;sourceCanvas.height=c.h}sourceCtx.setTransform(1,0,0,1,0,0);sourceCtx.globalCompositeOperation='source-over';sourceCtx.globalAlpha=1;sourceCtx.fillStyle=color;sourceCtx.fillRect(0,0,c.w,c.h)}
   function drawMaze(c,time){clearSource(c,'#06100e');const pal=paletteFor(c),cell=Math.max(8,c.cell*2,Math.ceil(Math.sqrt(c.w*c.h/12000))),cols=Math.ceil(c.w/cell),rows=Math.ceil(c.h/cell),r=mulberry32(hash32(`${c.seed}|maze|${Math.floor(motionTime(c,time))}`));sourceCtx.strokeStyle=pal[3];sourceCtx.lineWidth=Math.max(1,cell*.14);sourceCtx.beginPath();for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const px=x*cell,py=y*cell;if(x===0||r()>.48){sourceCtx.moveTo(px,py);sourceCtx.lineTo(px,py+cell)}if(y===0||r()>.48){sourceCtx.moveTo(px,py);sourceCtx.lineTo(px+cell,py)}}sourceCtx.stroke();sourceCtx.fillStyle=pal[1];for(let i=0;i<Math.max(3,Math.floor(cols*rows/80));i++)sourceCtx.fillRect(Math.floor(r()*cols)*cell+cell*.32,Math.floor(r()*rows)*cell+cell*.32,cell*.36,cell*.36)}
