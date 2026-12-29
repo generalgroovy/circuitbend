@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Render timing · Circuitbend Sandbox</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(16px,5vw,56px);max-width:780px;background:#0d141e;color:#edfaf6;font:16px/1.5 system-ui,sans-serif}
+h1{font-size:clamp(24px,6vw,36px);line-height:1.15;letter-spacing:-.03em}
+p,caption{color:#bbcedf}a{color:#80ead6}
+button{border:none;background:#80ead6;border-radius:6px;color:#0a201d;font:inherit;font-weight:650;min-height:44px;padding:8px 18px;cursor:pointer}
+button:disabled{opacity:.6;cursor:progress}
+table{width:100%;font-size:clamp(12px,3vw,15px);font-variant-numeric:tabular-nums;border-collapse:collapse}
+caption{text-align:left;padding-block:14px}
+th,td{text-align:right;border-bottom:1px solid #344252;padding:10px 3px}
+th:first-child{text-align:left}
+@media(max-width:360px){th,td{font-size:11px;padding-inline:1px}th:first-child{width:26%}}
+#sandbox{overflow:hidden;height:1px;opacity:0}
+iframe{border:0;width:390px;height:844px}
+#progress{min-height:1.5em;color:#80ead6}
+</style>
+<main>
+<a href="../">Circuitbend Sandbox</a>
+<h1>How fast is this device?</h1>
+<p>Time the same three scenes in this browser. Keep this tab visible until the test finishes. It opens a separate copy of the editor and uses generated art only.</p>
+<button id="run">Run timing test</button>
+<p id="progress" role="status">Ready</p>
+<table>
+<caption>Median milliseconds per pass. Lower is faster.</caption>
+<thead><tr><th scope="col">Scene</th><th scope="col">Source</th><th scope="col">Clean</th><th scope="col">Feedback</th></tr></thead>
+<tbody id="results"></tbody>
+</table>
+<p>Source measures generation alone. Clean and Feedback include generation, effects, and the canvas refresh. Each cell reports seven samples after two warm-ups. A one-pixel read finishes each pass. These timings exclude display refresh and video encoding.</p>
+<p>The editor uses a fixed 390 × 844 viewport with 4 px cells, Balanced quality and the default render scale. The test runs locally on the device opening this page. Results stay here.</p>
+<div id="sandbox" inert aria-hidden="true"></div>
+</main>
+<script type="module">
+const el=id=>document.getElementById(id);
+const scenes=[['terrain',640,360],['terrain',1152,640],['maze',1152,640]];
+const paint=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+async function measure(win,engine,width,height,pass){
+  const field=id=>win.document.getElementById(id);
+  field('genEngine').value=engine;
+  field('genW').value=width;
+  field('genH').value=height;
+  field('cellSize').value=4;
+  field('genMotion').value='drift';
+  field('quality').value='0.75';
+  win.resetRenderClock();
+  win.applyPreset(pass==='Feedback'?'feedback':'clean');
+  const source=pass==='Source';
+  const ctx=field(source?'sourceCanvas':'canvas').getContext('2d');
+  const samples=[];
+  for(let i=0;i<9;i++){
+    await paint();
+    const start=performance.now();
+    if(source)win.generateSource(i/24);
+    else win.draw(i*1000/24,true,'play');
+    ctx.getImageData(0,0,1,1);
+    if(i>=2)samples.push(performance.now()-start);
+  }
+  if(field('sourceCanvas').width!==width||field('sourceCanvas').height!==height)throw Error('Unexpected render size');
+  return samples.sort((a,b)=>a-b)[3].toFixed(1);
+}
+el('run').onclick=async()=>{
+  const output=el('results'),status=el('progress');
+  const editor=document.createElement('iframe');
+  el('run').disabled=true;
+  output.replaceChildren();
+  status.textContent='Preparing the editor…';
+  try{
+    editor.src='../';
+    el('sandbox').append(editor);
+    const win=editor.contentWindow;
+    const start=performance.now();
+    while(!win.circuitbendViewer){
+      if(performance.now()-start>30000)throw Error('Editor unavailable. Open this page through the local server or GitHub Pages.');
+      await paint();
+    }
+    for(const [engine,width,height] of scenes){
+      const name=(engine==='terrain'?'Terrain ':'Maze ')+width+'×'+height;
+      const row=output.insertRow(),label=document.createElement('th');
+      label.scope='row';
+      label.textContent=name;
+      row.append(label);
+      for(const pass of ['Source','Clean','Feedback']){
+        status.textContent=name+' · '+pass;
+        row.insertCell().textContent=await measure(win,engine,width,height,pass);
+      }
+    }
+    status.textContent='Complete · 9 measurements';
+  }catch(error){status.textContent=error.message}
+  finally{editor.remove();el('run').disabled=false}
+};
+</script>
+</html>

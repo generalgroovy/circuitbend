@@ -8,7 +8,7 @@ Circuitbend is a small non-destructive image and video editor. The central idea 
 |---|---|
 | 1. [index.html](index.html), [style.css](style.css) | Find the media elements, hidden source canvas, visible output canvas, input IDs and script order. |
 | 2. [editor-state.js](editor-state.js) and [tests/state.mjs](tests/state.mjs) | Read the two DOM-free contracts. A committed settings change has a reversible history. Loading settings builds a valid rack from the current schema. |
-| 3. [main.js](main.js) | Read `defaults`, `ranges`, `groups`, `captureLook`, `snapshot`, then `loop`, `mods`, `draw` and `renderRack`. Follow one effect before reading the rest. Media loading and recording are independent lifecycles in this file. |
+| 3. [main.js](main.js), [raster.js](raster.js), [temporal.js](temporal.js) | Read `defaults`, `ranges`, `groups`, `captureLook`, `snapshot`, then `loop`, `mods`, `draw` and `renderRack`. Follow one effect before reading the rest. Media loading and recording are independent lifecycles in this file. |
 | 4. [advanced.js](advanced.js), [advanced.css](advanced.css) | Follow its wrappers around palette, source generation and resize. Look at rack enhancement, the live budget, named looks and full-resolution export. |
 | 5. [webview.js](webview.js), [webview.css](webview.css) | Read `drawTerrain`, `customEngine`, `effectiveCell` and `enhancedRender`. A generated field becomes pixels or glyphs on a bounded grid. |
 | 6. [mathlab.js](mathlab.js), [mathview.css](mathview.css) | Pick one concept in `concepts`, then follow its renderer, overlay and postprocessing. Field and point budgets limit work. |
@@ -33,14 +33,31 @@ baked PNG ────────→ sourceCanvas ─────────�
                                 │                                  ↓
                            mix original ←──────── renderRack → canvas
                                 ↓                     ↑           │
-                       output / PNG / WebM       echo ←───────────┘
+                       output / PNG / WebM     trails ←───────────┘
 ```
 
 - **Time.** `requestAnimationFrame` provides a timestamp. `loop` checks readiness, playback and target FPS before advancing the clock. It caps the elapsed delta after stalls, advances modulation, increments the frame and draws. `drawOnce` recomputes at the same time with zero delta. FX-only changes can reuse the existing source canvas.
 - **Parameters.** `base` holds the editable values. A rate changes the base over elapsed time. The oscillator, macros and master speed produce live values in `s`. `effectiveState` substitutes defaults for bypassed groups. `draw` restores the live object in a `finally` block.
 - **Resolution.** The preview scale is the smaller of the requested scale × quality and the square root of the pixel budget divided by source area. The square root matters because both axes scale. Floor each dimension, with at least one pixel. Assigning a canvas dimension clears it, so unchanged dimensions must be left alone.
-- **Order.** Geometry precedes color and spatial effects. `fx` is scratch space. Temporal feedback blends over the processed frame during playback. `echo` stores the processed signal before dry mixing. Zero mix and original comparison draw the source directly, preserving transparency. An intermediate mix uses additive premultiplied contributions weighted by `1-mix` and `mix`.
+- **Order.** Geometry precedes color and spatial effects. `fx` is scratch space. Temporal effects read a previous processed frame before dry mixing. Zero mix and original comparison draw the source directly, preserving transparency. An intermediate mix uses additive premultiplied contributions weighted by `1-mix` and `mix`.
 - **Determinism.** The source seed chooses terrain geometry. The FX seed and frame index initialize a separate pseudorandom stream. A frozen repaint reuses those inputs. Browser rasterization, fonts, video decoding and accumulated feedback can still differ. The exact visual artifact is the preview PNG.
+
+### Follow two frames
+
+For a processed output B, the feedback input is A. Keep the **previous** and **latest** signals separate, before applying FX mix.
+
+| Operation | Input | State afterwards |
+|---|---|---|
+| Play B after A | A | Previous A, latest B |
+| Pause and edit B into B′ | A | Previous A, latest B′ |
+| Export full size | A scaled to export size | Previous A, latest B′ |
+| Play C | B′ | Previous B′, latest C |
+
+[`TrailFrames`](temporal.js) recycles two canvases while a temporal effect runs. A plain project stores settings and the paused FX clock. A trail project also embeds A. On restore, draw B′ once from A and the settings. The following frame now consumes B′. Saving the final mixed output instead would apply the effect and mix twice.
+
+**Seek and relink.** `source.videoTime` counts clip seconds independently of `still.time` in FX milliseconds. With the [two-second test clip](tests/fixtures/seek.webm), pause at 1.25 seconds, save and open the project. The placeholder retains 1.25 even if saved again. The candidate video must decode, seek and emit `seeked` before replacing the old input. Cancelling leaves the bookmark available. A fresh explicit seek discards old trails. The reference stays frozen when a generator animates.
+
+**One performance decision.** A 1152×640 scene with 4 px cells contains 288×160 samples. For contiguous squares, `paintCells` updates that sampled RGBA buffer and performs one nearest-neighbor draw. Gapped shapes and glyphs use their own drawing path. Compare them on the [timing page](tests/profile.html) by changing one setting in a local copy. The timing page measures generation separately from the whole preview.
 
 ### Work one algorithm by hand
 
@@ -80,7 +97,7 @@ Run the commands in [README](README.md#run-and-verify). There is no compilation 
 - Break in `draw` and inspect `size()`, `[canvas.width,canvas.height]`, `frame`, `renderTime`, `base.noise` and `s.noise`. Compare the first two pairs after switching the live budget.
 - Pause, choose Xerox and run `const before = canvas.toDataURL()` in the console. Toggle comparison twice. `before === canvas.toDataURL()` should be true.
 - For a source race, place a breakpoint in the decode callback, select a second file and check `sourceRevision` and the pending object identity. [Media](tests/media.mjs) and [project](tests/project.mjs) tests simulate stale callbacks deterministically.
-- Run `node --test tests/state.mjs tests/raster.mjs` while editing algorithms. Some Node tests isolate actual functions by source boundaries in a VM. Update those boundaries when moving code. The browser suite verifies integration with native controls, actual downloads and decoded pixels.
+- Run `node --test tests/state.mjs tests/raster.mjs tests/temporal.mjs` while editing algorithms. Some Node tests isolate actual functions by source boundaries in a VM. Update those boundaries when moving code. The browser suite verifies integration with native controls, actual downloads and decoded pixels.
 
 ## Rebuild in stages
 
@@ -97,4 +114,5 @@ Run the commands in [README](README.md#run-and-verify). There is no compilation 
 
 - **Add a color control.** Add a neutral default, numeric range, one rack membership, help text and a pass in `pixels`. Include the new key in the neutral-pass check. Test that the default adds zero readbacks, bypass preserves the value and the setting survives JSON and history.
 - **Add a generator.** Register a new option and a `customEngine` branch in webview. Draw through `sourceCtx` and take motion from `motionTime`. Verify two paused renders match, changing seed alters output and a media layer survives relinking.
+- **Test a pause.** Change Bright while Feedback is paused. Save with trails and reopen. Check both the current image and the next 40 ms of playback in [the temporal suite](tests/temporal-browser.mjs). Both should match at the same clock values.
 - **Add a new project field.** Decide whether it belongs to a look, a snapshot or only a project. Add its default, normalize on import and check a missing value in an old file. A passing test should also reject invalid input without losing the previous artwork.

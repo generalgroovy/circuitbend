@@ -7,11 +7,11 @@ export async function serveEditor(){
   const types={html:'text/html; charset=utf-8',js:'text/javascript',css:'text/css'};
   const server=createServer(async(req,res)=>{
     const file=req.url==='/'?'index.html':req.url.slice(1);
-    const match=/^[a-z-]+\.(js|html|css)$/.exec(file);
-    if(match){
+    const type=file==='tests/profile.html'?'html':/^[a-z-]+\.(js|html|css)$/.exec(file)?.[1];
+    if(type){
       try{
         const data=await readFile(new URL('../'+file,import.meta.url));
-        res.writeHead(200,{'Content-Type':types[match[1]]});
+        res.writeHead(200,{'Content-Type':types[type]});
         res.end(data);
         return;
       }catch{ /* Return the same missing-file response below. */ }
