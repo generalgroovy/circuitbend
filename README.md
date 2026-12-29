@@ -1,108 +1,81 @@
 # Circuitbend Sandbox
 
-[Open Circuitbend](https://generalgroovy.github.io/circuitbend/). Create procedural images, transform imported media, combine effects, and export the result. Processing runs locally in your browser.
+[Open the editor](https://generalgroovy.github.io/circuitbend/) · [Learn how to rebuild it](LEARNING.md) · [0.8 engineering notes](docs/RELEASE-0.8.md)
 
-## Architecture and design
+Turn a generated pattern, photo or video into pixel art, glyphs or animated glitches. The editor runs in the browser. Files stay on your machine, and no account or build is required.
 
-A frame takes the same route through the effects rack whether it started as a photograph, a video frame or a mathematical pattern.
+![Signal terrain in the editor with the FX mix, comparison and source controls](docs/preview.png)
 
-1. **Choose a source.** `src()` in [main.js](main.js) selects the image, video or source canvas. Generators such as those in [Math Lab](mathlab.js) can feed the same pipeline as imported media.
-2. **Apply the rack.** `mods()` updates the live parameters. `effectiveState()` derives the settings for the current pass, so bypassing a group can leave the user’s values intact. `draw()` works through intermediate canvases and keeps a dry copy when the mix needs it.
-3. **Render for the destination.** [The advanced controls](advanced.js) limit the live pixel budget. `exportFullResolution()` temporarily renders at full size within the export limit and restores the working buffers before the asynchronous PNG callback. A slow encode cannot restore an older preview over a newer edit.
+## Make two versions in a minute
 
-**What travels with a project?** [Project restore](project.js) distinguishes generator settings, an embedded baked PNG and an external file. Keeping external media out of the JSON makes projects smaller, at the cost of selecting that file again on another machine.
+1. Start with **Signal terrain**. Change the seed with **New variation**, or choose **Open media** for a local file. The editor opens paused. Press **Play** to animate.
+2. Select **Xerox** in the FX menu, lower **FX mix** to 65%, then click **Pin FX**. Try **Poster** and click **Swap FX** to switch between the two treatments. The pin holds settings, so both versions follow the current source.
+3. **Compare original** temporarily shows the unprocessed source. **Show processed** returns to the rack. A paused noise pattern stays put while you compare.
+4. Choose **Save image** for the output PNG. Use **Export** for full source dimensions, an editable project or ASCII text.
 
-[Media checks](tests/media.mjs) · [Export checks](tests/export.mjs) · [Source map](#source-map)
+## Find a tool
 
-## Start with one workflow
-
-1. Start in **Source**: choose a generator and render style, then **Generate** or **New variation**. A generated preview is ready on first visit. **Open media** accepts your image or video instead; imported files stay local.
-2. Choose an **FX preset** beside the preview and adjust **FX mix**. At 0% you see the source; at 100% the full effect. **Compare original** temporarily bypasses effects without changing settings. **Undo** restores the previous mix gesture or parameter state.
-3. **Save image** downloads the visible pixels as PNG. **Export** distinguishes the preview image, full-size image, ASCII text and editable project backup.
-
-For more control, open **Source options** for reference patterns, seed, dimensions and motion. **Math** and **Style** expose mathematical generators, palettes, layers and pixel/glyph rendering. **Effects** starts with folded racks and Simple controls. Search opens matching racks; **Clear search** restores their prior open/closed state. Choose **Expert automation** for rate, LFO and sweep controls. Existing expert projects retain their saved mode.
-
-**Project & tools** holds project save/open, browser snapshots, recording, mild/full FX randomization, bake-output-to-source, fullscreen and **Show all tools**. **View options** on the preview contains source comparison views, zoom, crisp rendering, floating and pop-out controls. **How it works**, inside Project & tools, keeps explanations out of the main creative surface. Controls retain visible keyboard focus and the workspace uses ordinary page scrolling instead of nested scroll traps.
-
-The complete workstation remains available: pixel/ASCII/hybrid/ANSI/braille rendering, image/video input, one imported-media overlay, presets, per-rack bypass, modulation and bake-output-to-source. Effects are applied in the implemented processing order; this is not a freely reorderable node graph.
-
-## Source and output size
-
-Source width/height can reach 4096 pixels. Choose final dimensions first, then keep the **Live effect budget** around 1–2 MP while editing large work. Live scale/quality and the budget affect the processed preview; preview zoom only changes presentation.
-
-- **Save image** captures the currently visible pixels without another render, including FX mix or original comparison.
-- **Full-size PNG** renders the current source at its dimensions (up to 17 MP). Live buffers and settings restore before asynchronous encoding, so editing can continue safely. The button stays disabled until encoding completes.
-- **ASCII** exports generated character output.
-- **Record WebM** captures the canvas when the browser supports MediaRecorder/canvas capture.
-- **Bake output → source** makes the processed image the new source for another effects pass.
-
-Reduce live resolution, FPS or expensive temporal/pixel effects if interaction slows. Large canvases and multiple buffers consume substantial memory; browser and device limits still apply.
-
-## Imported media and project files
-
-Use **Open media** (mouse, Enter or Space) or drop an image/video. The current source remains usable until the new file decodes successfully. **Cancel opening**, decoding failures, unsupported types and superseded requests leave it intact. Replacing media releases the previous object URL; cancelled candidates release theirs. Imports allow images under 64 MB and videos under 512 MB, up to 32 MP and 16,384 pixels per side. Loading times out after 30 seconds with an actionable message. Browser-supported formats determine what can be decoded; imported media stays local to the browser.
-
-**Save project** saves the editable configuration in the current `circuitbend-project` format, version **6**: generator settings, effects, modulation, output settings and workspace/viewer state. **Open project** restores compatible project files; newer version numbers are rejected. Project files, browser snapshots and named presets retain FX mix. Version 6 includes an optional FX mix value; older files restore at 100%. Baked projects decode before applying settings. A newer source choice cancels an older project read or baked-image decode.
-
-The project file does **not** embed original imported image/video files. Restoring an external-media project shows **Original media needed** beside the preview and focuses **Reload original media**. The generated preview is a placeholder; choose the original file to recover the artwork with its restored effects and FX mix. Failed or cancelled opening keeps the settings and recovery action available. Saving the project before reloading still records its need for external media. **Keep generated source** accepts the placeholder with the restored settings and cancels any unfinished media opening; Generate or Bake output also starts a deliberate new source. A baked source can be included as PNG data. Download a project file when you need portable state—browser-local snapshots and named presets are not a substitute for a backup.
-
-Workspace/viewer preferences, snapshots and named presets use local storage. These are scoped to the site/browser, can be cleared, and are not account synchronization. There is no automatic durable recording of every edit or complete imported-media session.
-
-## Controls
-
-| Key | Action |
+| Workspace | What to try |
 |---|---|
-| Ctrl/Cmd + Enter | Generate, including while editing the prompt |
-| Alt + 1…5 | Source, Effects, Export, Math, Style |
-| Space | Play/pause |
-| G | Generate |
-| R | Mutate effects |
-| S | Export PNG |
-| Ctrl/Cmd + Z | Undo parameter state |
-| Escape | Close Project & tools and return focus to its summary |
+| Source | Choose a generator and render style. Set seed and motion beside the preview on wide screens or in **Source options** on phones. Source options also has size, cell spacing, speed, pattern words and reference presets. |
+| Effects | Search for a control, then clear the search to restore your previous folds. **Adjust** opens a rack. **Bypass** keeps its values. Expert mode adds per-second rates, LFOs and timed sweeps. |
+| Math | Explore escape-time sets, attractors, curves and discrete structures. The formula, parameters and presets belong to the selected concept. |
+| Style | Change pixel shapes, palettes, dithering and glyphs. To composite a file, open it first, generate a source, then enable **Layer imported media**. |
+| Export | Save a preview or a full-size PNG, text or a project. Render scale and the live budget control preview cost. Viewer zoom only changes display size. |
+| Project & tools | Save/open a project, record WebM, take a browser snapshot, randomize FX, bake the current output into a new source or show all tools. |
+| View options | Inspect output, the source or imported media. Fit, zoom, use crisp scaling, float the preview or open a resizable window. |
 
-Playback and single-letter shortcuts leave focused controls, buttons, links and editable text to their normal keyboard behavior. Ctrl/Cmd + Enter is the explicit exception. Undo concerns application parameter snapshots; it does not recover a discarded original media file.
+Effects run in a fixed order. Sort moves bright pixels across selected rows and keeps dark gaps in place. Poster uses at least two levels when active. At zero, Bits controls quantization. Play to see live feedback, echo and moving effects. Randomization and factory presets leave strobing off by default. Deliberate strobe settings, imported projects and videos can still flash.
 
-## Run locally
+## What survives
 
-Serve this directory with a static HTTP server, for example:
+| Action | Scope |
+|---|---|
+| Undo / Redo | Up to 40 settings edits on the current source. A drag or a typed value is one edit. A new committed edit clears redo. Opening a project, replacing media, switching from an import to a generated source or baking starts a new history. |
+| Pin FX | One temporary set of effect and automation settings. Swap exchanges it with the current look. Clear pin, source replacement and reload discard it. |
+| Save look / Save browser snapshot | Stored by browser and site. Includes the rack, mix, seed, modulation, generator and style. Applying settings keeps the current media. Local storage can be cleared or unavailable. |
+| Save project | A portable version 6 JSON file. Includes editable settings, workspace, viewer and optional paused frame/time. A baked source is embedded as a PNG. Keep the original file for other imported media. |
+| Save image | The current output pixels, including original comparison when active. Viewer controls and alternate inspection views are excluded. Use this for an exact copy of a particular frame. |
+| Full-size PNG | A new render at source dimensions up to 17 MP. Pixel-sized effects may look different at another resolution. The editor restores its working buffers before the PNG encoder finishes. |
+| Record WebM | Silent canvas capture when WebM recording is supported. Stop the take and wait for the download before closing the page. |
+
+Opening a project with an external file shows **Original media needed** and a generated placeholder. **Reload original media** reconnects the file as the source, reference or layer. Choose the correct original yourself. The JSON omits its path, name and content. Saving again before relinking preserves the requirement. **Keep generated source**, explicit generation or baking accepts a new source. Old generated projects that omitted an import dependency may need manual relinking and regeneration.
+
+Opening a replacement keeps the current file usable until decoding succeeds. Unsupported, cancelled, superseded or timed-out loads leave it intact. Images may be up to 64 MiB, videos up to 512 MiB, with limits of 32 MP and 16,384 pixels per side. Decoding times out after 30 seconds. Format support depends on the browser.
+
+Generated dimensions range from 64 to 4096 pixels per side. Start with a 1–2 MP live budget on large work. Several full-sized buffers and some generators can still use substantial CPU or memory. A project does not capture video position, previous feedback frames, running timers, browser history or a complete session. There is no automatic project backup.
+
+## Keyboard
+
+| Keys | Action |
+|---|---|
+| Ctrl/Cmd + Enter | Generate, including in the prompt |
+| Alt + 1 … 5 | Source, Effects, Export, Math, Style |
+| Space | Play or pause |
+| G / R / S | Generate, mildly randomize FX, save the output PNG |
+| Ctrl/Cmd + Z | Undo |
+| Ctrl/Cmd + Shift + Z or Ctrl + Y | Redo |
+| Escape | Close Project & tools and return to its summary |
+
+Text and number fields retain native editing shortcuts. Single-key actions respect focused buttons, links, inputs and selects. Use arrow keys on a slider or type in its accompanying number field.
+
+## Run and verify
+
+Serve the repository over loopback, then open [localhost:8080](http://localhost:8080/).
 
 ```sh
-python -m http.server 8080
+python -m http.server 8080 --bind 127.0.0.1
 ```
 
-Open `http://localhost:8080`. Keep all JavaScript/CSS files together: the project loader adds the math, streamlined workspace and preview modules dynamically. No `npm install` is needed.
-
-## Verify changes
-
-With Node.js 18 or newer:
+The app uses browser APIs and relative paths. No bundling or installation is required. With Node 18 or newer, run the dependency-free checks with `npm test`. On Windows use `npm.cmd` and `npx.cmd` if PowerShell blocks the script entry points.
 
 ```sh
 npm test
+npm install --no-save --package-lock=false playwright@1.56.1
+npx playwright install chromium
+npm run test:browser
 ```
 
-On Windows, use `npm.cmd test` if PowerShell blocks `npm.ps1`. The suite checks script syntax, DOM references, relative assets, media replacement/races/cancellation, project decode/read races, missing-media recovery and persistence, export recovery and mix Undo. CI additionally runs Chromium at 1366, 390 and 320 pixels for first-view preview visibility, expanded expert-rack widths, effect search recovery, keyboard media opening, accessible field names, actual PNG dimensions/pixels, original transparency and expert/legacy project round trips, including a failed then successful original-media reload. See [the media-recovery flow record](docs/PROJECT-UX-FLOW-2026-10-07.md). These checks do not prove visual correctness for every effect, browser or physical device.
+The browser runner starts its own loopback server and saves screenshots and a report under `docs/evidence/browser/`. For Firefox, install it with `npx playwright install firefox` and set `CIRCUITBEND_BROWSER=firefox`. Set `CIRCUITBEND_URL` to an existing editor URL to test a deployment, or `CIRCUITBEND_EVIDENCE` to isolate the reports. Each run uses fresh browser contexts and synthetic fixtures.
 
-A focused browser pass:
-
-1. Generate a reference preset; change mode, seed and one effect.
-2. Import an image, replace it, and confirm an unsupported drop leaves the source intact.
-3. Export PNG and Full-res PNG; inspect dimensions and appearance.
-4. Save/reopen an editable project, including a baked source. Separately verify external-media reloading.
-5. Check the focused/all-tools workspace and preview window; test WebM only on browsers supporting recording.
-
-## Source map
-
-| File | Responsibility |
-|---|---|
-| `index.html`, `style.css` | Base controls and layout |
-| `main.js` | Generator/effects engine, media loading, animation, recording |
-| `advanced.js`, `advanced.css` | Source presets, palettes, compositing, scale/output, rack controls |
-| `webview.js`, `webview.css` | Compact presentation and render-mode extensions |
-| `mathlab.js`, `mathview.css` | Mathematical generators and their controls |
-| `streamlined.js`, `streamlined.css` | Task navigation, quick controls, focus/full workspace |
-| `preview-window.js`, `preview-window.css` | Pinned/floating/pop-out preview |
-| `project.js` | Project version 6 serialization, restore and module loading |
-| `tests/` | Dependency-free automated checks |
-
-Use this README for the supported workflow and boundaries; source code defines exact parameter ranges and processing behavior.
+The [source map, execution traces and exercises](LEARNING.md) cover the rendering and persistence contracts. [GitHub Actions](.github/workflows/smoke.yml) checks Node and Chromium on pushes and pull requests. The public editor is served from the root of `main` by GitHub Pages.
