@@ -32,6 +32,7 @@
     <button id="exportFullBtn" title="Render and export at the full source resolution">Full-size PNG</button>
     <button id="recordBtn">Record WebM</button>
     <button id="projectSaveBtn" title="Download editable settings as a project JSON">Save project</button>
+    <button id="trailSaveBtn" hidden>Save project with trails</button>
     <label class="filebtn">Open project<input id="projectFile" type="file" accept="application/json,.json"></label>
   </div>
 </header>
@@ -51,6 +52,13 @@
       <canvas id="sourceCanvas"></canvas>
       <canvas id="canvas" role="img" aria-label="Processed artwork"></canvas>
       <div id="placeholder" class="placeholder">Generate a source, apply a reference preset, or load media.</div>
+    </div>
+    <div id="clipTimeline" role="group" aria-label="Video position" hidden>
+      <label id="clipLabel" for="clipPosition">Video</label>
+      <button id="clipBack" type="button" aria-label="Back one second">−1s</button>
+      <input id="clipPosition" aria-label="Video position" type="range" min="0" max="1" value="0" step="0.01">
+      <button id="clipForward" type="button" aria-label="Forward one second">+1s</button>
+      <span id="clipTime"></span>
     </div>
     <div class="status">
       <div class="read" id="readout">Preparing preview…</div>
@@ -210,6 +218,8 @@
 </main>
 </div>
 <script src="editor-state.js"></script>
+<script src="raster.js"></script>
+<script src="temporal.js"></script>
 <script src="main.js"></script>
 <script src="project.js"></script>
 <script src="advanced.js"></script>

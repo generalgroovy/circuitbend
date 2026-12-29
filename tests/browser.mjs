@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {serveEditor} from './serve.mjs';
+import {checkTemporal} from './temporal-browser.mjs';
+import {verifyAccess} from './access-browser.mjs';
 import {checkEdits} from './edit-browser.mjs';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {chromium,firefox} from 'playwright';
@@ -132,5 +134,9 @@ try{
   results.push(await checkRecovery(browser,root));
   console.log('Checking history and frame stability');
   results.push(await checkEdits(browser,root));
+  console.log('Checking video time, feedback replay and trail exports');
+  results.push(await checkTemporal(browser,root));
+  console.log('Checking keyboard focus, touch targets and menu dismissal');
+  results.push(await verifyAccess(browser,root));
   await writeFile(evidence+'/report.json',JSON.stringify({status:'passed',results},null,2)+'\n');console.log(JSON.stringify(results,null,2));
 }finally{await browser?.close();server?.close()}

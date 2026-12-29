@@ -252,3 +252,32 @@ body.sourceSide .monitor{position:sticky;top:8px}
   #lookStatus{flex:1 1 150px}
   body:is(.streamFocus,.streamFull) .lookTools button{padding-inline:7px}
 }
+
+/* Preserve the contrast of the Enable action and the stored parameter values. */
+body:is(.streamFocus,.streamFull) .group.bypassed{
+  opacity:1;border:1px dashed #8290a1;background:#121924
+}
+body:is(.streamFocus,.streamFull) .group.bypassed [data-bypass]{
+  border-color:#6eb39e;color:#a6f4dd
+}
+body:is(.streamFocus,.streamFull) .top #recordBtn.recording{
+  color:#ffd7ca;background:#45222b;border-color:#ef9984!important;box-shadow:none
+}
+body:is(.streamFocus,.streamFull) :is(h2,h3)[tabindex="-1"]:focus-visible{
+  outline:2px solid var(--a);outline-offset:3px
+}
+body:is(.streamFocus,.streamFull) :is(button,input,select,textarea,summary,h2,h3,.filebtn){
+  scroll-margin-block:10px
+}
+@media(max-width:980px),(pointer:coarse){
+  #viewerOptions>summary{min-height:44px;display:flex;align-items:center}
+  body:is(.streamFocus,.streamFull) :is(.top,.streamBar,.stage,.panel) button{min-width:44px}
+  body:is(.streamFocus,.streamFull) :is(.top,.streamBar,.stage,.panel) :is(button,.filebtn,select,summary,input:not([type=checkbox],[type=file]),.check,.inlineCheck){
+    min-height:44px
+  }
+  body:is(.streamFocus,.streamFull) :is(.check,.inlineCheck) input[type=checkbox]{
+    width:20px;height:20px;flex-shrink:0;accent-color:var(--a)
+  }
+  body:is(.streamFocus,.streamFull) .ctrl :is(.mini,.sweep) :is(button,input,select){font-size:13px}
+  .previewEffects summary,#savedLooks summary{padding-block:12px}
+}

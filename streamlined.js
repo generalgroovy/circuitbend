@@ -40,6 +40,12 @@
     const bar=el('div',{id:'streamBar',class:'streamBar',role:'navigation','aria-label':'Creative workflow'});
     bar.innerHTML=`<div class="taskTabs">${Object.entries(tasks).map(([k,v])=>`<button data-task="${k}">${v.label}</button>`).join('')}</div><div class="streamTools"><details id="moreMenu"><summary>Project &amp; tools</summary><div id="moreActions" class="moreActions"></div></details></div><div class="quickMake"><label>Generator<select id="quickEngine" aria-label="Generator"></select></label><label>Render style<select id="quickMode" aria-label="Render mode"></select></label><button id="quickGenerate" class="accent" title="Generate (Ctrl/Cmd+Enter)">Generate</button><button id="quickVariation" title="Create a seed variation">New variation</button></div>`;
     const menuSummary=bar.querySelector('#moreMenu > summary');menuSummary.setAttribute('aria-label','Project and tools');menuSummary.innerHTML='<span class="menuLabelWide">Project &amp; tools</span><span class="menuLabelNarrow">Tools</span>';
+    bar.querySelectorAll('button[data-task]').forEach((button,index)=>{
+      button.setAttribute('aria-keyshortcuts','Alt+'+(index+1));
+      button.title=button.textContent+' (Alt+'+(index+1)+')';
+    });
+    bar.querySelector('#quickGenerate').setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
+    bar.querySelector('#quickMode').setAttribute('aria-label','Render style');
     anchor.after(bar);
   }
 
@@ -71,7 +77,10 @@
   }
 
   function closeMoreMenu(){
-    const menu=byId('moreMenu');
+    return closeDisclosure('moreMenu');
+  }
+  function closeDisclosure(id){
+    const menu=byId(id);
     if(!menu?.open)return false;
     menu.open=false;
     menu.querySelector('summary')?.focus();
@@ -86,6 +95,36 @@
     const browserSave=byId('savePresetBtn'),browserLoad=byId('loadPresetBtn');if(browserSave)box.appendChild(browserSave);if(browserLoad)box.appendChild(browserLoad);
     box.append(el('button',{id:'previewPin',text:'Pin preview'}),el('button',{id:'focusToggle',text:'Show all tools'}));
     box.addEventListener('click',e=>{if(e.target.closest('button,.filebtn'))closeMoreMenu()});
+
+    // The closed tools menu must never hide an active recording. Move the
+    // same button beside Play until the recorder finishes or reports an error.
+    const record=byId('recordBtn'),play=byId('playBtn');
+    const slot=document.createComment('Record WebM');
+    record.before(slot);
+    new MutationObserver(()=>{
+      if(record.classList.contains('recording'))play.after(record);
+      else slot.after(record);
+    }).observe(record,{attributes:true,attributeFilter:['class']});
+    record.addEventListener('click',event=>{
+      if(!event.detail&&record.disabled)play.focus();
+    });
+  }
+
+  function bindDisclosures(){
+    // Pointer and sequential keyboard navigation should keep the destination
+    // focused. Only an explicit dismissal returns to the disclosure summary.
+    function dismissOutside(event){
+      for(const id of ['moreMenu','viewerOptions']){
+        const menu=byId(id);
+        if(menu?.open&&!menu.contains(event.target))menu.open=false;
+      }
+    }
+    document.addEventListener('pointerdown',dismissOutside);
+    document.addEventListener('focusin',dismissOutside);
+    document.addEventListener('click',event=>{
+      // Floating or docking moves the focused button between containers.
+      if(event.target.id==='viewerFloat'&&!event.detail)event.target.focus();
+    });
   }
 
   function setDetails(openIds=[]){
@@ -96,7 +135,7 @@
   }
 
   function setTask(task,fromNavigation=false){
-    if(!tasks[task])task='create';
+    if(!Object.hasOwn(tasks,task))task='create';
     state.task=task;
     arrangeSource();
     document.body.dataset.task=task;
@@ -109,10 +148,20 @@
       else if(task==='export')setDetails([]);
     }
     saveLocal();updateSummary();
-    if(fromNavigation&&window.matchMedia('(max-width:980px)').matches){
-      const selector={create:'.quickMake',fx:'.configurator h3',export:'#exportTools h2',math:'#mathLab > summary',style:'#artLab > summary'}[task];
+    if(!fromNavigation)return;
+    const keyboard=fromNavigation==='keyboard';
+    const narrow=window.matchMedia('(max-width:980px)').matches;
+    if(keyboard||narrow||!state.focus){
+      const selector={
+        create:'#quickEngine',fx:keyboard?'#effectSearch':'.configurator h3',
+        export:'#exportTools h2',math:'#mathLab > summary',style:'#artLab > summary'
+      }[task];
       const target=document.querySelector(selector);
-      if(target){if(!target.matches('summary,button,input,select,a[href]'))target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'start'})}
+      if(!target)return;
+      if(target.matches('summary'))target.parentElement.open=true;
+      if(target.matches('h2,h3'))target.tabIndex=-1;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:narrow?'start':'nearest'});
     }
   }
 
@@ -213,6 +262,17 @@
     }
   }
 
+  function resizeSource(){
+    const active=document.activeElement;
+    const moving=active===seedEl||active===genMotion||active.closest('.quickMake');
+    arrangeSource();
+    if(!moving||active===document.activeElement)return;
+    const panel=active.closest('details');
+    if(panel)panel.open=true;
+    active.focus({preventScroll:true});
+    active.scrollIntoView({block:'nearest'});
+  }
+
   function syncComparison(){
     const compare=byId('compareOriginal');
     compare.textContent=previewOriginal?'Show processed':'Compare original';
@@ -224,7 +284,7 @@
     if(!stage||!preview)return;
     const tools=el('div',{class:'previewWorkflow'});
     const select=el('select',{id:'quickLook','aria-label':'FX preset'});
-    select.appendChild(el('option',{value:'',text:'FX preset…'}));
+    select.appendChild(el('option',{value:'',text:'FX preset…',disabled:''}));
     document.querySelectorAll('[data-preset]').forEach(button=>select.appendChild(el('option',{value:button.dataset.preset,text:button.textContent})));
     const custom=el('option',{value:'custom',text:'Custom FX'});
     custom.disabled=true;
@@ -254,9 +314,12 @@
     tools.append(select,mixLabel,compare);
     const history=el('div',{class:'historyTools',role:'group','aria-label':'Edit history'});
     history.append(byId('undoBtn'),byId('redoBtn'));
+    history.addEventListener('click',event=>{
+      if(!event.detail&&event.target.disabled)history.querySelector('button:enabled')?.focus();
+    });
     tools.appendChild(history);
     stage.prepend(tools,preview);
-    if(status)preview.after(status,buildLookTools());
+    if(status)preview.after(...[byId('clipTimeline'),status,buildLookTools()].filter(Boolean));
     const feedback=byId('mediaStatus')?.parentElement;if(feedback)tools.after(feedback);
     const active=byId('activeEffects');
     if(active){const details=el('details',{class:'previewEffects'});details.append(el('summary',{text:'Adjusted effects'}),active);stage.querySelector('.lookTools')?.after(details)}
@@ -272,12 +335,23 @@
     const heading=el('div',{class:'sourceHeading'});
     heading.append(el('h2',{text:'Source'}),el('span',{id:'streamSummary'}));
     document.querySelector('.generator').prepend(heading);
-    wide.addEventListener('change',arrangeSource);
+    wide.addEventListener('change',resizeSource);
   }
 
   function buildExportTools(){
     const card=el('section',{id:'exportTools',class:'exportTools','aria-label':'Export options'});
-    card.innerHTML='<h2>Keep what you made</h2><div class="exportChoices"><div><button class="accent" data-export="snapBtn">Save image · PNG</button><p>The pixels currently in the preview.</p></div><div><button data-export="exportFullBtn">Save full-size PNG</button><p>Render at the original source dimensions.</p></div><div><button data-export="projectSaveBtn">Save editable project</button><p>Settings in JSON. Keep imported media separately.</p></div><div><button data-export="asciiBtn">Save ASCII text</button><p>Characters from your generated source.</p></div></div>';
+    card.innerHTML=`<h2>Keep what you made</h2><div class="exportChoices">
+      <div><button class="accent" data-export="snapBtn">Save image · PNG</button><p>The pixels currently in the preview.</p></div>
+      <div><button data-export="exportFullBtn">Save full-size PNG</button><p>Render at the original source dimensions.</p></div>
+      <div><button data-export="projectSaveBtn">Save editable project</button><p>Settings in JSON. Keep imported media separately.</p></div>
+      <div><button data-export="trailSaveBtn">Save project with trails</button><p>Pause after playing Feedback. Embeds one previous frame, which can include your media. Up to 2 MP.</p></div>
+      <div><button data-export="asciiBtn">Save ASCII text</button><p>Characters from your generated source.</p></div>
+    </div>`;
+    for(const button of card.querySelectorAll('[data-export]')){
+      const description=button.nextElementSibling;
+      description.id=button.dataset.export+'-help';
+      button.setAttribute('aria-describedby',description.id);
+    }
     card.querySelectorAll('[data-export]').forEach(button=>button.addEventListener('click',()=>click(button.dataset.export)));
     document.querySelector('.generator')?.prepend(card);
     for(const area of [document.querySelector('.generator'),document.querySelector('.panel')]){
@@ -290,25 +364,42 @@
     for(const id of ['file','projectFile']){
       const input=byId(id),label=input?.closest('label');if(!label)continue;
       label.tabIndex=0;label.setAttribute('role','button');
-      label.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();input.click()}});
+      label.addEventListener('keydown',event=>{
+        if(event.ctrlKey||event.metaKey||event.altKey||event.isComposing)return;
+        if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!event.repeat)input.click()}
+      });
     }
+  }
+
+  function labelRackRegions(){
+    // Expose the six rack headings as landmarks alongside their controls.
+    document.querySelectorAll('.group').forEach((group,index)=>{
+      const heading=group.querySelector('h2');
+      heading.id='rack-name-'+index;
+      group.setAttribute('aria-labelledby',heading.id);
+    });
   }
 
   function bindKeyboard(){
     document.addEventListener('keydown',e=>{
-      const tag=e.target?.tagName;if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'){
-        if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();click('generateBtn')}
+      if(e.defaultPrevented||e.isComposing)return;
+      if(e.key==='Escape'){
+        if(closeMoreMenu()||closeDisclosure('viewerOptions'))e.preventDefault();
         return;
       }
       if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();click('generateBtn');return}
-      if(e.altKey&&/^[1-5]$/.test(e.key)){e.preventDefault();setTask(Object.keys(tasks)[Number(e.key)-1],true);return}
-      if(e.key==='Escape'&&closeMoreMenu())e.preventDefault()
+      // Task shortcuts can land on inputs. Keep subsequent switches usable
+      // there while leaving AltGr and numeric keypad entry alone.
+      if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.location!==3&&/^[1-5]$/.test(e.key)){
+        e.preventDefault();setTask(Object.keys(tasks)[Number(e.key)-1],'keyboard');
+      }
     });
   }
 
   function bind(){
     loadLocal();injectStyles();buildTaskbar();buildQuickControls();moveSecondaryActions();simplifyLabels();buildPreviewWorkflow();buildExportTools();makeImportsKeyboardAccessible();bindKeyboard();
-    document.querySelectorAll('.taskTabs [data-task]').forEach(b=>b.addEventListener('click',()=>setTask(b.dataset.task,true)));
+    bindDisclosures();labelRackRegions();
+    document.querySelectorAll('.taskTabs [data-task]').forEach(b=>b.addEventListener('click',event=>setTask(b.dataset.task,event.detail?'pointer':'keyboard')));
     byId('focusToggle')?.addEventListener('click',()=>{state.focus=!state.focus;applyFocus()});
     byId('previewPin')?.addEventListener('click',()=>{state.previewPinned=!state.previewPinned;applyPreviewPin()});
     [genEngine,genMode,genW,genH,seedEl,cellSize].forEach(n=>{n?.addEventListener('input',updateSummary);n?.addEventListener('change',()=>{copySelectOptions(genEngine,byId('quickEngine'));copySelectOptions(genMode,byId('quickMode'));updateSummary()})});

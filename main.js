@@ -47,13 +47,13 @@ const presets={
 
 let s={...defaults},base={...defaults},rate={},lfo={},sweep={},groupEnabled={},keyGroup={};
 let media='none',inputMedia='none',ready=false,playing=false,last=0,lastDraw=0,renderTime=0,frame=0,started=false,drawFps=0,fpsWindow=performance.now(),fpsFrames=0;
-let tmp=document.createElement('canvas'),tctx=tmp.getContext('2d',{willReadFrequently:true}),fx=document.createElement('canvas'),fctx=fx.getContext('2d',{willReadFrequently:true}),echo=document.createElement('canvas'),ectx=echo.getContext('2d',{willReadFrequently:true});
+let tmp=document.createElement('canvas'),tctx=tmp.getContext('2d',{willReadFrequently:true}),fx=document.createElement('canvas'),fctx=fx.getContext('2d',{willReadFrequently:true});
+const trails=new TrailFrames(()=>document.createElement('canvas'));
 let fxRandom=Math.random,recorder=null,fxMix=1;
 const dryCanvas=document.createElement('canvas'),dryCtx=dryCanvas.getContext('2d');
 
 function label(k){return k.replace(/([A-Z])/g,' $1').replace(/^./,c=>c.toUpperCase())}
 function clamp(v,min,max){return Math.max(min,Math.min(max,v))}
-function byte(v){return clamp(v,0,255)}
 function paramStep(k){return ranges[k]?ranges[k][2]:1}
 function slug(s){return s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')}
 function hash32(str){let h=2166136261>>>0;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}h+=h<<13;h^=h>>>7;h+=h<<3;h^=h>>>17;h+=h<<5;return h>>>0}
@@ -225,6 +225,7 @@ function sync(input,fromPlayback=false){
   const now=performance.now();
   if(fromPlayback&&now-lastInspectorSync<150)return;
   lastInspectorSync=now;
+  syncTimeline();
   if(input)syncModulationControls();
   window.circuitbendAdvanced?.syncInspector?.();
   for(const el of controls.querySelectorAll('[data-k]')){
@@ -262,8 +263,10 @@ let previewOriginal=false;
 function effectiveState(live){const out={...live};for(const[k,name]of Object.entries(keyGroup))if(groupEnabled[name]===false||(previewOriginal&&name!=='Render'))out[k]=defaults[k];return out}
 
 let mediaObjectUrl=null,pendingMedia=null,sourceRevision=0,pendingRestoreCleanup=null,missingProjectMedia=false;
-let missingGeneratorMedia=false;
-function setProjectMediaRequirement(required,forGenerator=false){
+let missingGeneratorMedia=false,missingVideoTime=null,missingTrail=null;
+function setProjectMediaRequirement(required,forGenerator=false,videoTime=null,trail=null){
+  missingVideoTime=required?videoTime:null;
+  missingTrail=required?trail:null;
   missingProjectMedia=!!required;
   missingGeneratorMedia=missingProjectMedia&&forGenerator;
   const recovery=$('projectMediaRecovery');
@@ -272,7 +275,7 @@ function setProjectMediaRequirement(required,forGenerator=false){
 }
 function beginSourceChange(){sourceRevision++;cancelMediaLoad();pendingRestoreCleanup?.();pendingRestoreCleanup=null;return sourceRevision}
 function mediaStatus(message='',error=false){const status=$('mediaStatus');status.textContent=message;status.dataset.error=String(error);status.hidden=!message;$('cancelMedia').hidden=!pendingMedia}
-function releaseMediaElement(element){element.onload=element.onloadeddata=element.onerror=null;element.pause?.();element.removeAttribute('src');if(element.tagName==='VIDEO')element.load()}
+function releaseMediaElement(element){element.onload=element.onloadeddata=element.onseeked=element.ondurationchange=element.onerror=null;element.pause?.();element.removeAttribute('src');if(element.tagName==='VIDEO')element.load()}
 function releaseImportedMedia(){
   inputMedia='none';
   releaseMediaElement(video);
@@ -286,6 +289,10 @@ function load(f){
   if(!f||!/^(image|video)\//.test(f.type||'')){mediaStatus('Choose an image or video file. Your current source is unchanged.',true);return}
   const kind=f.type.startsWith('image/')?'image':'video',limit=kind==='image'?64:512;
   if(f.size>limit*1024*1024){mediaStatus(`Choose ${kind==='image'?'an image':'a video'} under ${limit} MB. Your current source is unchanged.`,true);return}
+  if(missingVideoTime!==null&&kind!=='video'){
+    mediaStatus('This project needs a video. Select the original clip or keep the generated source.',true);
+    return;
+  }
   const element=document.createElement(kind==='image'?'img':'video'),url=URL.createObjectURL(f);
   const pending={element,url,timer:null};pendingMedia=pending;
   const fail=message=>{if(pendingMedia!==pending)return;cancelMediaLoad();mediaStatus(message,true)};
@@ -294,31 +301,54 @@ function load(f){
     const w=kind==='image'?element.naturalWidth:element.videoWidth,h=kind==='image'?element.naturalHeight:element.videoHeight;
     if(!w||!h||w*h>32e6||Math.max(w,h)>16384){fail('Choose media up to 32 megapixels and 16,384 pixels per side. Your current source is unchanged.');return}
     clearTimeout(pending.timer);pendingMedia=null;
-    element.onload=element.onloadeddata=element.onerror=null;
+    element.onload=element.onloadeddata=element.onseeked=element.onerror=null;
     releaseImportedMedia();
     stopAllSweeps();
     mediaObjectUrl=url;
     if(kind==='image'){element.id='image';element.alt='Uploaded source';img.replaceWith(element);img=element}
-    else{element.id='video';video.replaceWith(element);video=element}
+    else{
+      element.id='video';video.replaceWith(element);video=element;
+      element.onseeked=()=>{
+        if(element!==video||inputMedia!=='video'||element.seeking||playing)return;
+        drawOnce();syncTimeline();
+      };
+      element.ondurationchange=()=>{if(element===video)syncTimeline()};
+    }
     const restored=missingProjectMedia;
     // A reference or overlay feeds the generator. Preserve its playback choice,
     // including a pause made while the replacement was decoding.
     const forGenerator=missingGeneratorMedia;
     inputMedia=kind;
     media=forGenerator?'generated':kind;
-    if(!forGenerator)playing=kind==='video';
+    const bookmarked=kind==='video'&&missingVideoTime!==null;
+    if(!forGenerator)playing=kind==='video'&&!bookmarked;
     ready=true;
-    if(!restored||(!forGenerator&&kind==='video'))resetRenderClock();
+    if(!restored||(!forGenerator&&kind==='video'&&!bookmarked))resetRenderClock();
+    else trails.clear();
+    if(missingTrail)trails.restore(missingTrail);
     placeholder.style.display='none';
     setProjectMediaRequirement(false);
     resetHistory();
     resize();drawOnce();loopStart();sync(false);
     mediaStatus(forGenerator?'Generator media linked. Restored project settings kept.':restored?'Original media loaded. Restored project settings kept.':'');
-    if(media==='video')video.play().catch(()=>{if(video!==element||mediaObjectUrl!==url||media!=='video')return;playing=false;sync(false);mediaStatus('Video loaded. Press Play to start.')});
+    if(media==='video'&&playing)video.play().catch(()=>{if(video!==element||mediaObjectUrl!==url||media!=='video'||!playing)return;playing=false;sync(false);mediaStatus('Video loaded. Press Play to start.')});
   };
   element.onerror=()=>fail('This file could not be opened. Try another image or video format. Your current source is unchanged.');
   if(kind==='image')element.onload=commit;
-  else{element.loop=true;element.muted=true;element.playsInline=true;element.preload='auto';element.onloadeddata=commit}
+  else{
+    element.loop=true;element.muted=true;element.playsInline=true;element.preload='auto';
+    element.onloadeddata=()=>{
+      if(pendingMedia!==pending)return;
+      // Seek the candidate while the current source is still intact. A failure,
+      // cancellation or superseding load must leave the bookmark available.
+      const target=clipPosition(missingVideoTime,element.duration);
+      if(!target||target===element.currentTime){commit();return}
+      element.onloadeddata=null;
+      element.onseeked=()=>{if(!element.seeking)commit()};
+      try{element.currentTime=target}
+      catch{fail('Could not restore the saved video position. Try the original video.')}
+    };
+  }
   pending.timer=setTimeout(()=>fail('Loading timed out. Try a smaller file or another format. Your current source is unchanged.'),30000);
   mediaStatus(`Opening ${f.name||kind}…`);element.src=url;
 }
@@ -327,6 +357,56 @@ $('reloadProjectMedia').onclick=()=>file.click();
 $('keepGeneratedSource').onclick=()=>{if(!missingProjectMedia)return;beginSourceChange();window.circuitbendViewer?.importState?.({source:'output'});setProjectMediaRequirement(false);mediaStatus('Using the generated source. Your restored project settings are kept.')};
 window.addEventListener('pagehide',()=>beginSourceChange());
 file.onchange=e=>{const selected=e.target.files[0];e.target.value='';if(selected)load(selected)};['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('drag')}));['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('drag')}));drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])});
+// A video can be the source or a frozen input to a generator. Scrubbing
+// pauses the FX clock and discards trails from the old part of the clip.
+function syncTimeline(){
+  const panel=$('clipTimeline');
+  const visible=inputMedia==='video'&&(media==='video'||genEngine.value==='reference'||$('overlayEnabled').checked);
+  panel.hidden=!visible;
+  if(!visible)return;
+  const slider=$('clipPosition'),duration=video.duration;
+  const known=Number.isFinite(duration)&&duration>0;
+  const current=clipPosition(video.currentTime,duration);
+  slider.disabled=!known;
+  if(known){
+    slider.max=duration;
+    slider.value=current;
+  }
+  const time=timeLabel(current),end=known?timeLabel(duration):'–:––';
+  $('clipTime').textContent=time+' / '+end;
+  slider.setAttribute('aria-valuetext',time+' of '+end);
+  $('clipLabel').textContent=media==='video'?'Video':'Reference';
+}
+
+function freezeVideo(){
+  video.pause();
+  // A decoder may have displayed an adjacent frame near a cut. Resolve the
+  // same timestamp through the seek path used by relinking, without clearing
+  // trail history like a user-initiated jump would.
+  if(inputMedia==='video'&&Number.isFinite(video.duration)&&video.seekable.length){
+    try{video.currentTime=video.currentTime}
+    catch{/* A non-seekable decoder can still display its paused frame. */}
+  }
+}
+function seekClip(seconds){
+  if(inputMedia!=='video')return;
+  playing=false;
+  video.pause();
+  const target=clipPosition(seconds,video.duration);
+  if(target===video.currentTime){sync(false);return}
+  try{
+    video.currentTime=target;
+    trails.clear();
+    sync(false);
+  }catch{
+    mediaStatus('Could not seek this video. Try a different position.',true);
+    sync(false);
+  }
+}
+$('clipPosition').addEventListener('input',event=>seekClip(+event.target.value));
+$('clipBack').onclick=()=>seekClip(video.currentTime-1);
+$('clipForward').onclick=()=>seekClip(video.currentTime+1);
+
 function refSize(){return inputMedia==='video'?[video.videoWidth,video.videoHeight]:inputMedia==='image'?[img.naturalWidth,img.naturalHeight]:[0,0]}
 function refSource(){return inputMedia==='video'?video:img}
 function size(){if(media==='generated'||media==='baked')return[sourceCanvas.width,sourceCanvas.height];if(media==='video')return[video.videoWidth,video.videoHeight];if(media==='image')return[img.naturalWidth,img.naturalHeight];return[0,0]}
@@ -338,8 +418,8 @@ function resize(maxPixels=Infinity,fullSize=false){
   const liveScale=clamp(renderScale,.12,1)*clamp(+(quality?.value||.75),.2,1);
   const scale=fullSize?1:Math.min(liveScale,Math.sqrt(maxPixels/(sw*sh)));
   const w=Math.max(1,Math.floor(sw*scale)),h=Math.max(1,Math.floor(sh*scale));
-  // Assigning even an unchanged canvas dimension clears the feedback buffer.
-  for(const buffer of [canvas,tmp,fx,echo]){
+  // Trail inputs retain their original resolution, even during a full-size export.
+  for(const buffer of [canvas,tmp,fx]){
     if(buffer.width!==w)buffer.width=w;
     if(buffer.height!==h)buffer.height=h;
   }
@@ -352,7 +432,7 @@ function resetRenderClock(){
   frame=0;
   renderTime=0;
   last=lastDraw=performance.now();
-  ectx.clearRect(0,0,echo.width,echo.height);
+  trails.clear();
 }
 function loop(t){
   requestAnimationFrame(loop);
@@ -367,7 +447,7 @@ function loop(t){
   mods(renderTime/1000,dt);
   frame++;
   updateFps(t);
-  draw(renderTime,true,true);
+  draw(renderTime,true,'play');
 }
 function drawOnce(refreshSource=true){
   mods(renderTime/1000,0);
@@ -390,7 +470,8 @@ function mods(time,dt){
   }
 }
 function updateFps(t){fpsFrames++;if(t-fpsWindow>=500){drawFps=Math.round(fpsFrames*1000/(t-fpsWindow));fpsFrames=0;fpsWindow=t}}
-function draw(t,refreshSource=true,advance=false){
+function draw(t,refreshSource=true,mode='repaint'){
+  const advance=mode==='play';
   if(refreshSource&&media==='generated')generateSource(t/1000);
   resize();
   const w=canvas.width,h=canvas.height;
@@ -413,13 +494,14 @@ function draw(t,refreshSource=true,advance=false){
   const live=s;
   s=effectiveState(live);
   try{
-    renderRack(w,h,t,advance);
-    // Keep the processed, unmixed signal for temporal effects. Repainting an
-    // idle frame must not feed that same frame back into itself.
+    const temporal=s.echo||s.feedbackZoom||s.datamosh;
+    renderRack(w,h,t,temporal?trails.input(advance):null);
+    // Keep an unmixed output for the next frame and the input to this one
+    // for paused edits. Static effects never need a full-frame history copy.
     if(advance){
-      ectx.clearRect(0,0,w,h);
-      ectx.drawImage(canvas,0,0);
-    }
+      if(temporal)trails.advance(canvas);
+      else trails.clear();
+    }else if(temporal&&mode==='repaint')trails.repaint(canvas);
     if(fxMix<1)blendOriginal(w,h);
   }finally{
     s=live;
@@ -427,7 +509,7 @@ function draw(t,refreshSource=true,advance=false){
   sync(false,advance);
 }
 
-function renderRack(w,h,t,advance){
+function renderRack(w,h,t,previous){
   if(s.mirror){
     ctx.save();ctx.translate(w,0);ctx.scale(-1,1);ctx.drawImage(tmp,0,0);ctx.restore();
   }else if(s.kaleido>1)kaleido(w,h);
@@ -437,17 +519,17 @@ function renderRack(w,h,t,advance){
   if(s.ripples)ripple(w,h,t);
   if(s.displace)displace(w,h,t);
   if(s.rgb||s.chromaNoise)rgbShift(t);
-  pixels(w,h);
+  Raster.pixels(ctx,w,h,s,rnd);
   if(s.glow)glow(w,h);
   if(s.edge)edge(w,h);
   if(s.emboss)emboss(w,h);
-  if(s.half)half(w,h);
+  if(s.half)Raster.half(ctx,w,h,s);
   if(s.ascii)asciiFx(w,h);
   if(s.pixel>1)pixelFx(w,h);
-  if(s.sort)sortPix(w,h);
+  if(s.sort)Raster.sortPix(ctx,w,h,s,rnd);
   if(s.blocks)blocksFx(w,h);
   if(s.blockInvert)invertBlocks(w,h);
-  if(s.datamosh)datamosh(w,h,advance);
+  if(s.datamosh)datamosh(w,h,previous);
   if(s.melt)melt(w,h);
   if(s.shred)shred(w,h);
   if(s.lineOffset)lineOffset(w,h,t);
@@ -458,10 +540,10 @@ function renderRack(w,h,t,advance){
   if(s.scratch)scratches(w,h);
   if(s.bands)bands(w,h,t);
   // Blend over the source, including opaque photographs.
-  if(advance&&s.echo){
-    ctx.save();ctx.globalAlpha=s.echo/100;ctx.drawImage(echo,0,0);ctx.restore();
+  if(previous&&s.echo){
+    ctx.save();ctx.globalAlpha=s.echo/100;ctx.drawImage(previous,0,0,w,h);ctx.restore();
   }
-  if(advance&&s.feedbackZoom)feedback(w,h);
+  if(previous&&s.feedbackZoom)feedback(w,h,previous);
   if(s.strobe&&Math.sin(t/1000*s.strobeRate*Math.PI*2)>0)flash(w,h);
   if(s.vignette)vignette(w,h);
 }
@@ -497,7 +579,7 @@ function refreshGenerated(){
 function startGenerated(record=true){
   beginSourceChange();
   setProjectMediaRequirement(false);
-  video.pause();
+  if(media==='video')freezeVideo();
   const newSource=media!=='generated';
   media='generated';
   ready=true;
@@ -519,58 +601,6 @@ function displace(w,h,t){fctx.clearRect(0,0,w,h);fctx.drawImage(canvas,0,0);cons
 function kaleido(w,h){const n=Math.max(1,Math.floor(s.kaleido));ctx.save();ctx.translate(w/2,h/2);for(let i=0;i<n;i++){ctx.save();ctx.rotate(i*Math.PI*2/n);if(i%2)ctx.scale(-1,1);ctx.drawImage(tmp,-w/2,-h/2,w,h);ctx.restore()}ctx.restore()}
 function tiles(w,h){const n=Math.max(2,Math.floor(s.tiles));for(let y=0;y<n;y++)for(let x=0;x<n;x++){ctx.save();ctx.translate(x*w/n,y*h/n);if((x+y)%2)ctx.scale(-1,1);ctx.drawImage(tmp,0,0,w,h,((x+y)%2?-w/n:0),0,w/n,h/n);ctx.restore()}}
 function rgbShift(){const amp=s.rgb+s.chromaNoise*rnd()*.5,a=s.angle*Math.PI/180,dx=Math.cos(a)*amp,dy=Math.sin(a)*amp;ctx.globalCompositeOperation='screen';ctx.globalAlpha=.55;ctx.filter='sepia(1) saturate(8) hue-rotate(-45deg)';ctx.drawImage(canvas,dx,dy);ctx.filter='sepia(1) saturate(8) hue-rotate(75deg)';ctx.drawImage(canvas,-dx*.7,-dy*.7);ctx.filter='none';ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over'}
-function pixels(w,h){
-  // Zero delegates to Bits. Automation may sweep through fractional Poster values.
-  const levels = s.poster > 0 ? Math.max(2, Math.round(s.poster)) : 2 ** Math.round(s.bits);
-  const adjustColor = s.contrast || s.bright || s.hue || s.sat;
-  if (!adjustColor && !s.gray && !s.invert && !s.solar && !s.duotone && !s.posterBurn &&
-      levels === 256 && !s.noise && !s.dither && !s.threshold) return;
-
-  const image = ctx.getImageData(0,0,w,h), d = image.data;
-  const contrast = (259 * (s.contrast + 255)) / (255 * (259 - s.contrast));
-  const bayer = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
-  for (let i = 0; i < d.length; i += 4) {
-    let r = d[i], g = d[i+1], b = d[i+2];
-    if (adjustColor) {
-      const [hue, saturation, light] = rgbToHsl(
-        contrast * (r - 128) + 128 + s.bright,
-        contrast * (g - 128) + 128 + s.bright,
-        contrast * (b - 128) + 128 + s.bright
-      );
-      [r,g,b] = hslToRgb((hue + s.hue/360 + 1) % 1, clamp(saturation * (1 + s.sat/100), 0, 1), light);
-    }
-    if (s.gray) r = g = b = .299*r + .587*g + .114*b;
-    if (s.invert) { r = 255-r; g = 255-g; b = 255-b; }
-    if (s.solar && (r+g+b)/3 > s.solar) { r = 255-r; g = 255-g; b = 255-b; }
-    if (s.duotone) {
-      const y = (r+g+b)/765, amount = s.duotone/100;
-      r = r*(1-amount) + (40+220*y)*amount;
-      g = g*(1-amount) + (20+80*y)*amount;
-      b = b*(1-amount) + (120+120*(1-y))*amount;
-    }
-    if (s.posterBurn && (r+g+b)/3 < 80*s.posterBurn/100) {
-      r *= 1.4; g *= .35; b *= .18;
-    }
-    if (levels < 256) {
-      const steps = levels - 1;
-      r = Math.round(r/255*steps)/steps*255;
-      g = Math.round(g/255*steps)/steps*255;
-      b = Math.round(b/255*steps)/steps*255;
-    }
-    if (s.noise) {
-      const noise = (rnd()*2-1)*s.noise;
-      r += noise; g += noise; b += noise;
-    }
-    if (s.dither) {
-      const p = i/4, x = p%w, y = Math.floor(p/w);
-      const offset = (bayer[(y%4)*4 + x%4]/15 - .5)*s.dither*2;
-      r += offset; g += offset; b += offset;
-    }
-    if (s.threshold) r = g = b = .299*r + .587*g + .114*b >= s.threshold ? 255 : 0;
-    d[i] = byte(r); d[i+1] = byte(g); d[i+2] = byte(b);
-  }
-  ctx.putImageData(image,0,0);
-}
 function edge(w,h){
   const d=ctx.getImageData(0,0,w,h).data;
   const layer=fctx.createImageData(w,h),out=layer.data;
@@ -586,78 +616,34 @@ function edge(w,h){
 }
 function glow(w,h){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=s.glow/120;ctx.filter=`blur(${Math.max(1,s.glow/10)}px) saturate(1.8)`;ctx.drawImage(canvas,0,0);ctx.filter='none';ctx.restore()}
 function emboss(w,h){fctx.clearRect(0,0,w,h);fctx.drawImage(canvas,0,0);ctx.save();ctx.globalAlpha=s.emboss/100;ctx.globalCompositeOperation='overlay';ctx.filter='grayscale(1) contrast(2)';ctx.drawImage(fx,-2,-2);ctx.globalCompositeOperation='difference';ctx.drawImage(fx,2,2);ctx.filter='none';ctx.restore()}
-function half(w,h){
-  const step = Math.max(3, Math.floor(s.half));
-  // Read before drawing so every dot samples the same unmodified frame.
-  const d = ctx.getImageData(0,0,w,h).data;
+function asciiFx(w,h){const st=Math.max(4,Math.floor(s.ascii)),im=ctx.getImageData(0,0,w,h),d=im.data,ch=' .:-=+*#%@';ctx.fillStyle='#05050a';ctx.fillRect(0,0,w,h);ctx.font=st+'px monospace';ctx.fillStyle='#dffcff';for(let y=0;y<h;y+=st)for(let x=0;x<w;x+=st){const i=(y*w+x)*4,br=(d[i]+d[i+1]+d[i+2])/765;ctx.fillText(ch[Math.floor(br*(ch.length-1))],x,y+st)}}
+function pixelFx(w,h){tctx.save();const p=Math.max(1,s.pixel),sw=Math.max(1,Math.floor(w/p)),sh=Math.max(1,Math.floor(h/p));tctx.clearRect(0,0,w,h);tctx.imageSmoothingEnabled=false;tctx.drawImage(canvas,0,0,sw,sh);ctx.imageSmoothingEnabled=false;ctx.drawImage(tmp,0,0,sw,sh,0,0,w,h);ctx.imageSmoothingEnabled=true;tctx.restore()}
+function blocksFx(w,h){for(let i=0;i<s.blocks;i++){const bw=4+rnd()*s.blockSize,bh=4+rnd()*s.blockSize,x=rnd()*w,y=rnd()*h;ctx.drawImage(canvas,x,y,bw,bh,x+(rnd()*2-1)*s.blockDrift,y,bw,bh)}}
+function invertBlocks(w,h){for(let i=0;i<s.blockInvert/2;i++){const bw=10+rnd()*90,bh=10+rnd()*90,x=rnd()*Math.max(1,w-bw),y=rnd()*Math.max(1,h-bh);fx.width=Math.max(1,Math.floor(bw));fx.height=Math.max(1,Math.floor(bh));fctx.filter='invert(1) hue-rotate(90deg)';fctx.drawImage(canvas,x,y,bw,bh,0,0,bw,bh);fctx.filter='none';ctx.drawImage(fx,x,y)}fx.width=w;fx.height=h}
+function datamosh(w,h,previous){
   ctx.save();
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.fillStyle = '#000';
-  for (let y = 0; y < h; y += step) {
-    for (let x = 0; x < w; x += step) {
-      const i = (y*w+x)*4;
-      const brightness = (d[i]+d[i+1]+d[i+2])/765;
-      ctx.beginPath();
-      ctx.arc(x, y, (1-brightness)*step*.55, 0, Math.PI*2);
-      ctx.fill();
-    }
+  ctx.globalAlpha=s.datamosh/130;
+  const count=Math.floor(s.datamosh/4);
+  for(let i=0;i<count;i++){
+    const bh=2+rnd()*Math.max(4,h*.08),y=rnd()*Math.max(1,h-bh);
+    const shift=(rnd()*2-1)*(20+s.datamosh*1.8);
+    const source=rnd()>.45&&previous?previous:canvas;
+    const scale=source.height/h;
+    ctx.drawImage(source,0,y*scale,source.width,bh*scale,shift,y,w,bh);
   }
   ctx.restore();
 }
-function asciiFx(w,h){const st=Math.max(4,Math.floor(s.ascii)),im=ctx.getImageData(0,0,w,h),d=im.data,ch=' .:-=+*#%@';ctx.fillStyle='#05050a';ctx.fillRect(0,0,w,h);ctx.font=st+'px monospace';ctx.fillStyle='#dffcff';for(let y=0;y<h;y+=st)for(let x=0;x<w;x+=st){const i=(y*w+x)*4,br=(d[i]+d[i+1]+d[i+2])/765;ctx.fillText(ch[Math.floor(br*(ch.length-1))],x,y+st)}}
-function pixelFx(w,h){tctx.save();const p=Math.max(1,s.pixel),sw=Math.max(1,Math.floor(w/p)),sh=Math.max(1,Math.floor(h/p));tctx.clearRect(0,0,w,h);tctx.imageSmoothingEnabled=false;tctx.drawImage(canvas,0,0,sw,sh);ctx.imageSmoothingEnabled=false;ctx.drawImage(tmp,0,0,sw,sh,0,0,w,h);ctx.imageSmoothingEnabled=true;tctx.restore()}
-function sortPix(w,h){
-  const count = Math.floor(h * s.sort / 100);
-  if (!count || w < 2) return;
-  const image = ctx.getImageData(0,0,w,h), d = image.data;
-  const rows = Uint32Array.from({ length: h }, (_, i) => i);
-  const positions = new Uint32Array(w);
-  const colors = new Uint8Array(w * 3);
-  const offsets = new Uint32Array(766); // RGB sums range from 0 to 765.
-
-  for (let n = 0; n < count; n++) {
-    // Partial Fisher-Yates: one seeded draw per row, without replacement.
-    const pick = n + Math.floor(rnd() * (h-n));
-    const y = rows[pick];
-    rows[pick] = rows[n];
-    offsets.fill(0);
-    let length = 0;
-    for (let x = 0; x < w; x++) {
-      const i = (y*w+x)*4;
-      const sum = d[i]+d[i+1]+d[i+2];
-      if (sum <= 3*110) continue;
-      positions[length++] = i;
-      offsets[sum]++;
-    }
-    if (length < 2) continue;
-
-    // Stable counting sort. Stage RGB in brightness order, then scatter it
-    // into the original bright positions so dark gaps and alpha stay put.
-    let start = 0;
-    for (let sum = 331; sum < offsets.length; sum++) {
-      const frequency = offsets[sum];
-      offsets[sum] = start;
-      start += frequency;
-    }
-    for (let j = 0; j < length; j++) {
-      const i = positions[j], sum = d[i]+d[i+1]+d[i+2];
-      const out = offsets[sum]++ * 3;
-      colors[out] = d[i]; colors[out+1] = d[i+1]; colors[out+2] = d[i+2];
-    }
-    for (let j = 0; j < length; j++) {
-      const i = positions[j];
-      d[i] = colors[3*j]; d[i+1] = colors[3*j+1]; d[i+2] = colors[3*j+2];
-    }
-  }
-  ctx.putImageData(image,0,0);
-}
-function blocksFx(w,h){for(let i=0;i<s.blocks;i++){const bw=4+rnd()*s.blockSize,bh=4+rnd()*s.blockSize,x=rnd()*w,y=rnd()*h;ctx.drawImage(canvas,x,y,bw,bh,x+(rnd()*2-1)*s.blockDrift,y,bw,bh)}}
-function invertBlocks(w,h){for(let i=0;i<s.blockInvert/2;i++){const bw=10+rnd()*90,bh=10+rnd()*90,x=rnd()*Math.max(1,w-bw),y=rnd()*Math.max(1,h-bh);fx.width=Math.max(1,Math.floor(bw));fx.height=Math.max(1,Math.floor(bh));fctx.filter='invert(1) hue-rotate(90deg)';fctx.drawImage(canvas,x,y,bw,bh,0,0,bw,bh);fctx.filter='none';ctx.drawImage(fx,x,y)}fx.width=w;fx.height=h}
-function datamosh(w,h,advance){ctx.save();ctx.globalAlpha=s.datamosh/130;const count=Math.floor(s.datamosh/4);for(let i=0;i<count;i++){const bh=2+rnd()*Math.max(4,h*.08),y=rnd()*Math.max(1,h-bh),shift=(rnd()*2-1)*(20+s.datamosh*1.8),source=rnd()>.45&&advance?echo:canvas;ctx.drawImage(source,0,y,w,bh,shift,y,w,bh)}ctx.restore()}
 function melt(w,h){for(let x=0;x<w;x+=4)if(rnd()<s.melt/100)ctx.drawImage(canvas,x,0,3,h,x,rnd()*20,3,h)}
 function shred(w,h){for(let y=0;y<h;y+=8)if(rnd()<s.shred/100)ctx.drawImage(canvas,0,y,w,6,(rnd()*2-1)*80,y,w,6)}
 function lineOffset(w,h,t){for(let y=0;y<h;y+=5)if(rnd()<.25)ctx.drawImage(canvas,0,y,w,3,Math.sin(y*.07+t*.002)*s.lineOffset,y,w,3)}
-function feedback(w,h){const z=s.feedbackZoom/100,sw=w*(1-z),sh=h*(1-z);ctx.save();ctx.globalAlpha=.68;ctx.globalCompositeOperation='screen';ctx.drawImage(echo,(w-sw)/2,(h-sh)/2,sw,sh);ctx.restore()}
+function feedback(w,h,previous){
+  const z=s.feedbackZoom/100,sw=previous.width*(1-z),sh=previous.height*(1-z);
+  ctx.save();
+  ctx.globalAlpha=.68;
+  ctx.globalCompositeOperation='screen';
+  ctx.drawImage(previous,(previous.width-sw)/2,(previous.height-sh)/2,sw,sh,0,0,w,h);
+  ctx.restore();
+}
 function tunnel(w,h){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=s.tunnel/180;for(let i=1;i<8;i++){const sc=1-i*.045*s.tunnel/100;ctx.drawImage(canvas,w*(1-sc)/2,h*(1-sc)/2,w*sc,h*sc)}ctx.restore()}
 function prism(w,h,t){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=s.prism/160;for(let i=0;i<3;i++){ctx.save();ctx.translate(w/2,h/2);ctx.rotate((i-1)*s.prism*.002*Math.sin(t*.001));ctx.drawImage(canvas,-w/2+(i-1)*s.prism*.25,-h/2,w,h);ctx.restore()}ctx.restore()}
 function ghost(w,h,t){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=s.ghost/140;ctx.drawImage(canvas,Math.sin(t*.002)*s.ghost*.7,Math.cos(t*.0015)*s.ghost*.35);ctx.restore()}
@@ -666,8 +652,6 @@ function scratches(w,h){ctx.save();ctx.globalAlpha=s.scratch/140;ctx.strokeStyle
 function bands(w,h,t){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=s.bands/100;for(let y=0;y<h;y+=18){ctx.fillStyle=`hsl(${(y+t*.02*s.bandSpeed)%360},100%,55%)`;ctx.fillRect(0,y,w,8)}ctx.restore()}
 function flash(w,h){ctx.save();ctx.globalAlpha=s.strobe/100;ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.restore()}
 function vignette(w,h){const g=ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.1,w/2,h/2,Math.max(w,h)*.7);g.addColorStop(0,'#0000');g.addColorStop(1,`rgba(0,0,0,${s.vignette/100})`);ctx.fillStyle=g;ctx.fillRect(0,0,w,h)}
-function rgbToHsl(r,g,b){r/=255;g/=255;b/=255;const max=Math.max(r,g,b),min=Math.min(r,g,b);let h,ss,l=(max+min)/2;if(max===min)h=ss=0;else{const d=max-min;ss=l>.5?d/(2-max-min):d/(max+min);h=max===r?(g-b)/d+(g<b?6:0):max===g?(b-r)/d+2:(r-g)/d+4;h/=6}return[h,ss,l]}
-function hslToRgb(h,ss,l){let r,g,b;if(ss===0)r=g=b=l;else{const f=(p,q,t)=>{if(t<0)t+=1;if(t>1)t-=1;if(t<1/6)return p+(q-p)*6*t;if(t<1/2)return q;if(t<2/3)return p+(q-p)*(2/3-t)*6;return p},q=l<.5?l*(1+ss):l+ss-l*ss,p=2*l-q;r=f(p,q,h+1/3);g=f(p,q,h);b=f(p,q,h-1/3)}return[r*255,g*255,b*255]}
 
 function applyPreset(name){stopAllSweeps();initState(false);Object.assign(base,presets[name]||{});Object.assign(s,base);commitEdit();sync(true);renderStaticIfNeeded(false)}
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>applyPreset(b.dataset.preset));
@@ -683,14 +667,18 @@ $('playBtn').onclick=()=>{
   if(media==='video'){
     const current=video;
     if(playing)video.play().catch(()=>{
-      if(video!==current||media!=='video')return;
+      if(video!==current||media!=='video'||!playing)return;
       playing=false;sync(false);mediaStatus('Playback blocked. Press Play again.',true);
     });
-    else video.pause();
+    else{freezeVideo();if(!video.seeking)drawOnce(false)}
   }
   loopStart();sync(false);
 };
-$('stillBtn').onclick=()=>{playing=false;video.pause();sync(false)};
+$('stillBtn').onclick=()=>{
+  playing=false;
+  if(media==='video'){freezeVideo();if(!video.seeking)drawOnce(false)}
+  sync(false);
+};
 $('fullBtn').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('app').requestFullscreen();$('reflowBtn').onclick=()=>window.dispatchEvent(new Event('resize'));
 $('undoBtn').onclick=()=>moveHistory('undo');
 $('redoBtn').onclick=()=>moveHistory('redo');

@@ -1,17 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
+import Raster from '../raster.js';
 
-// Evaluate the real frame passes without starting the DOM and animation loop.
-const source = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
-const defaults = source.slice(source.indexOf('const defaults='), source.indexOf('const ranges='));
-const passes = ['clamp', 'byte', 'mulberry32', 'rgbToHsl', 'hslToRgb', 'pixels', 'half', 'sortPix'];
-const script = new vm.Script(defaults + passes.map(name => {
-  const start = source.indexOf(`function ${name}(`);
-  assert.notEqual(start, -1, name);
-  return source.slice(start, source.indexOf('\nfunction ', start));
-}).join('\n') + '\ns = {...defaults, ...settings}; rnd ??= mulberry32(123);');
+// Exercise the exact public passes. The editor normally supplies these numeric defaults.
+const defaults={bits:8,bright:0,contrast:0,hue:0,sat:0};
 
 function frame(bytes, width, settings, rnd) {
   const data = Uint8ClampedArray.from(bytes);
@@ -31,10 +23,9 @@ function frame(bytes, width, settings, rnd) {
     save() {}, restore() {}, beginPath() {}, fill() {},
     arc(x, y, radius) { dots.push([x, y, radius]); }
   };
-  const sandbox = { ctx, settings, rnd };
-  script.runInNewContext(sandbox);
+  const options = {...defaults, ...settings};
   return {
-    apply(name) { sandbox[name](width, height); return [...data]; },
+    apply(name) { Raster[name](ctx,width,height,options,rnd ?? (()=>0.37)); return [...data]; },
     reads, dots, get writes() { return writes; }
   };
 }
@@ -94,4 +85,11 @@ test('Halftone samples each grid point from one readback, including partial edge
   assert.deepEqual(output.dots[0], [0, 0, 3 * 0.55]);
   assert.deepEqual(output.dots[1], [3, 0, 0]);
   assert.deepEqual(output.dots.at(-1), [9, 6, (1 - 1 / 3) * 3 * 0.55]);
+});
+
+test('contrast and brightness clamp RGB before HSL, without changing alpha', () => {
+  const yellow = [255,255,0,97];
+  assert.deepEqual(frame(yellow,1,{bright:120}).apply('pixels'),[255,255,120,97]);
+  assert.deepEqual(frame(yellow,1,{bright:120,hue:120}).apply('pixels'),[120,255,255,97]);
+  assert.deepEqual(frame(yellow,1,{contrast:140,sat:25}).apply('pixels'),yellow);
 });

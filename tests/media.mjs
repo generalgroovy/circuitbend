@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import temporal from '../temporal.js';
 const source=readFileSync(new URL('../main.js',import.meta.url),'utf8');
 function fixture(){
   const created=[],revoked=[],nodes=[],timers=new Map(),status={dataset:{}},cancel={},reload={},keep={},recovery={hidden:true};let timer=0,focused=null,pickers=0;
@@ -9,7 +10,7 @@ function fixture(){
   recovery.contains=node=>node===reload||node===keep;
   function element(tag){return{tagName:tag.toUpperCase(),naturalWidth:800,naturalHeight:600,videoWidth:1280,videoHeight:720,paused:false,pause(){this.paused=true},removeAttribute(){this.src=''},play(){this.paused=false;return Promise.resolve()},load(){},replaceWith(next){this.replaced=next}}}
   const oldVideo=element('video'),oldImage=element('img');
-  const context=vm.createContext({URL:{createObjectURL(file){const url=`blob:${created.length}`;created.push(file);return url},revokeObjectURL(url){revoked.push(url)}},document:{get activeElement(){return focused},querySelector:()=>quickLook,createElement(tag){const node=element(tag);nodes.push(node);return node}},$:id=>({mediaStatus:status,cancelMedia:cancel,projectMediaRecovery:recovery,reloadProjectMedia:reload,keepGeneratedSource:keep})[id],file:{click(){pickers++}},setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)},window:{addEventListener(){}},placeholder:{style:{}},video:oldVideo,img:oldImage,media:'generated',inputMedia:'none',ready:true,playing:true,frame:12,stopAllSweeps(){},resetHistory(){},resetRenderClock(){context.frame=0},sync(){},resize(){},drawOnce(){},loopStart(){}});
+  const context=vm.createContext({clipPosition:temporal.clipPosition,trails:{clear(){},restore(){}},URL:{createObjectURL(file){const url=`blob:${created.length}`;created.push(file);return url},revokeObjectURL(url){revoked.push(url)}},document:{get activeElement(){return focused},querySelector:()=>quickLook,createElement(tag){const node=element(tag);nodes.push(node);return node}},$:id=>({mediaStatus:status,cancelMedia:cancel,projectMediaRecovery:recovery,reloadProjectMedia:reload,keepGeneratedSource:keep})[id],file:{click(){pickers++}},setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)},window:{addEventListener(){}},placeholder:{style:{}},video:oldVideo,img:oldImage,media:'generated',inputMedia:'none',ready:true,playing:true,frame:12,stopAllSweeps(){},resetHistory(){},resetRenderClock(){context.frame=0},sync(){},resize(){},drawOnce(){},loopStart(){}});
   vm.runInContext(source.slice(source.indexOf('let mediaObjectUrl='),source.indexOf('file.onchange=')),context);
   return{context,created,revoked,nodes,status,cancel,timers,oldVideo,oldImage,recovery,reload,keep,quickLook,pickers:()=>pickers,focus:node=>{focused=node},focused:()=>focused,load(type='image/png',size=20){context.selected={type,size,name:'sample'};vm.runInContext('load(selected)',context)},state(){return vm.runInContext('({media,inputMedia,ready,playing,mediaObjectUrl,pending:!!pendingMedia,missingProjectMedia})',context)}};
 }
@@ -82,4 +83,50 @@ test('switching projects releases the old import including its viewer URL exactl
   vm.runInContext('releaseImportedMedia();releaseImportedMedia()',f.context);
   assert.equal(f.state().inputMedia,'none');assert.equal(f.state().mediaObjectUrl,null);
   assert.equal(f.nodes[0].src,'');assert.deepEqual(f.revoked,['blob:0']);
+});
+
+test('bookmark relink stages a seek before commit, rejects wrong type and guards stale events',()=>{
+  const f=fixture();
+  vm.runInContext('setProjectMediaRequirement(true,false,1.25)',f.context);
+  f.load('image/png');
+  assert.equal(f.created.length,0);
+  assert.equal(f.state().missingProjectMedia,true);
+  f.load('video/webm');
+  const first=f.nodes[0];
+  first.onloadeddata();
+  assert.equal(first.currentTime,1.25);
+  assert.equal(f.state().media,'generated');
+  const stale=first.onseeked;
+  f.cancel.onclick();
+  stale();
+  assert.equal(f.state().missingProjectMedia,true);
+  f.load('video/webm');
+  const second=f.nodes[1];
+  second.duration=1;
+  second.onloadeddata();
+  assert.equal(second.currentTime,1);
+  second.onseeked();
+  assert.equal(f.state().media,'video');
+  assert.equal(f.state().playing,false);
+  assert.equal(f.state().missingProjectMedia,false);
+  assert.equal(f.timers.size,0);
+});
+
+test('video seek failure and timeout retain the original bookmark for retry',()=>{
+  const f=fixture();
+  vm.runInContext('setProjectMediaRequirement(true,true,0.5)',f.context);
+  f.load('video/webm');
+  Object.defineProperty(f.nodes[0],'currentTime',{set(){throw Error('seek rejected')}});
+  f.nodes[0].onloadeddata();
+  assert.equal(f.state().pending,false);
+  f.load('video/webm');
+  f.nodes[1].onloadeddata();
+  [...f.timers.values()][0]();
+  assert.equal(f.state().missingProjectMedia,true);
+  f.load('video/webm');
+  f.nodes[2].onloadeddata();
+  assert.equal(f.nodes[2].currentTime,0.5);
+  f.nodes[2].onseeked();
+  assert.equal(f.state().media,'generated');
+  assert.equal(f.state().inputMedia,'video');
 });

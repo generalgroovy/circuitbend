@@ -142,7 +142,7 @@
     try{
       // Restore synchronously: an encode callback must never overwrite later edits.
       try{
-        const targets=[canvas,tmp,fx,echo];
+        const targets=[canvas,tmp,fx];
         if(fxMix<1)targets.push(dryCanvas);
         for(const buffer of targets){
           const copy=document.createElement('canvas');
@@ -151,7 +151,7 @@
           buffers.push([buffer,copy]);
         }
         fullSizePass=true;
-        draw(renderTime,false);
+        draw(renderTime,false,'export');
         if(canvas.width!==sw||canvas.height!==sh)throw new Error('Unexpected full-size canvas dimensions');
         filename=`circuitbend-${sw}x${sh}.png`;
         encoded=new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('The browser could not encode this image.')),'image/png'));

@@ -45,7 +45,7 @@ function fixture(dimensions=[800,600]){
       context.resize();
       draws.push([time,refreshSource,context.frame,context.quality.value,controlsAdv.renderBudget.value]);
       dryCanvas.width=canvas.width;dryCanvas.height=canvas.height;
-      for(const b of [canvas,tmp,fx,echo,dryCanvas])b.pixels='export';
+      for(const b of [canvas,tmp,fx,dryCanvas])b.pixels='export';
       if(context.failure==='draw'){context.s={};throw Error('draw')}
     },
     sync(){},URL:{createObjectURL:()=> 'blob:out',revokeObjectURL:x=>revoked.push(x)},
@@ -62,10 +62,11 @@ test('live resize caps once, preserves feedback and reports the active media dim
   assert.match(c.controlsAdv.resolutionReadout.textContent,/source 4000×2000 .*live 2000×1000/);
   c.echo.pixels='last frame';
   c.resize();
-  for(const b of [c.canvas,c.tmp,c.fx,c.echo]){
+  for(const b of [c.canvas,c.tmp,c.fx]){
     assert.deepEqual([b.width,b.height,b.writes],[2000,1000,2]);
   }
   assert.equal(c.echo.pixels,'last frame');
+  assert.equal(c.echo.writes,0,'resizing the preview leaves the prior frame at its native resolution');
   c.controlsAdv.renderBudget.value='8';
   c.s.scale=.2;c.groupEnabled.Render=false;
   c.resize();

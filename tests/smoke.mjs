@@ -8,6 +8,8 @@ const mathlab=fs.readFileSync(new URL('../mathlab.js',import.meta.url),'utf8');
 const streamlined=fs.readFileSync(new URL('../streamlined.js',import.meta.url),'utf8');
 const viewer=fs.readFileSync(new URL('../preview-window.js',import.meta.url),'utf8');
 new Function(fs.readFileSync(new URL('../editor-state.js',import.meta.url),'utf8'));
+new Function(fs.readFileSync(new URL('../raster.js',import.meta.url),'utf8'));
+new Function(fs.readFileSync(new URL('../temporal.js',import.meta.url),'utf8'));
 new Function(js);
 new Function(project);
 new Function(advanced);

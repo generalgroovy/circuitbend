@@ -7,7 +7,7 @@ const model=readFileSync(new URL('../editor-state.js',import.meta.url),'utf8');
 const source=readFileSync(new URL('../project.js',import.meta.url),'utf8');
 function fixture(){
   const images=[],applied=[],errors=[],timers=new Map();let timer=0;
-  const context=vm.createContext({VERSION:6,sourceRevision:0,pendingRestoreCleanup:null,Image:class{constructor(){images.push(this);this.naturalWidth=64;this.naturalHeight=48}removeAttribute(){this.src=''}},setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)},applyProject:(...x)=>applied.push(x),mediaStatus:(...x)=>errors.push(x),beginSourceChange(){context.sourceRevision++;context.pendingRestoreCleanup?.();context.pendingRestoreCleanup=null;return context.sourceRevision}});
+  const context=vm.createContext({VERSION:6,atob,sourceRevision:0,pendingRestoreCleanup:null,Image:class{constructor(){images.push(this);this.naturalWidth=64;this.naturalHeight=48}removeAttribute(){this.src=''}},setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)},applyProject:(...x)=>applied.push(x),mediaStatus:(...x)=>errors.push(x),beginSourceChange(){context.sourceRevision++;context.pendingRestoreCleanup?.();context.pendingRestoreCleanup=null;return context.sourceRevision}});
   vm.runInContext(source.slice(source.indexOf('  function restoreProject('),source.indexOf('  function applyProject(')),context);
   return{context,images,applied,errors,timers,restore(p){context.project=p;vm.runInContext('restoreProject(project)',context)},read(file){context.event={target:{files:[file],value:'selected'}};return vm.runInContext('loadProjectFile(event)',context)}};
 }
@@ -58,9 +58,9 @@ function appliedFixture(){
   const context=vm.createContext({VERSION:6,clone:value=>JSON.parse(JSON.stringify(value)),document:{querySelectorAll:()=>[]},$:node,
     video:{pause(){}},resetHistory(){undos++},stopAllSweeps(){},setFxMix:value=>{context.fxMix=value??1},clamp:(v,min,max)=>Math.max(min,Math.min(max,v)),
     frame:0,renderTime:0,groups:[['Color',['rgb']]],ranges:{rgb:[0,120,1]},defaults:{rgb:0},base:{rgb:1},s:{},groupEnabled:{Color:true},rate:{rgb:0},lfo:{rgb:{}},window:{},media:'image',inputMedia:'image',playing:false,missingProjectMedia:false,
-    missingGeneratorMedia:false,fxMix:1,
+    missingGeneratorMedia:false,missingVideoTime:null,fxMix:1,
     releaseImportedMedia(){context.inputMedia='none'},
-    setProjectMediaRequirement(value,forGenerator=false){context.missingProjectMedia=value;context.missingGeneratorMedia=value&&forGenerator;node('projectMediaRecovery').hidden=!value},
+    setProjectMediaRequirement(value,forGenerator=false,videoTime=null){context.missingVideoTime=videoTime;context.missingProjectMedia=value;context.missingGeneratorMedia=value&&forGenerator;node('projectMediaRecovery').hidden=!value},
     sourceCanvas:{width:64,height:48,toDataURL:()=>baked.source.bakedPng},sourceCtx:{drawImage(){}},placeholder:{style:{}},
     generateSource(){context.generatedWith=context.inputMedia},resize(){},resetRenderClock(){},drawOnce(){context.generateSource()},loopStart(){},sync(){},mediaStatus(){}});
   for(const name of ['promptEl','seedEl','genMode','genEngine','genMotion','genW','genH','cellSize','genSpeed','fxSeed','master','macroA','macroB','bpm','quality'])context[name]={value:name==='genMotion'?'static':'100',options:['static','math','reference','pixel'].map(value=>({value}))};
@@ -123,4 +123,51 @@ test('an unrelated import alone does not make a procedural project depend on a f
   f.apply({source:{kind:'generated'},generator:{engine:'reference'}});
   assert.equal(f.context.generatedWith,'none');
   assert.equal(f.context.missingProjectMedia,false);
+});
+
+test('a saved video time survives a missing-file save including zero seconds',()=>{
+  for(const time of [0,1.07]){
+    const f=appliedFixture();
+    f.context.media=f.context.inputMedia='video';
+    f.context.video.currentTime=time;
+    const project=f.state();
+    assert.equal(project.source.videoTime,time);
+    assert.deepEqual({...project.still},{frame:0,time:0});
+    f.apply(project);
+    assert.equal(f.state().source.videoTime,time);
+    f.context.setProjectMediaRequirement(false);
+    assert.equal(f.state().source.videoTime,undefined);
+  }
+});
+
+test('invalid timestamps and trail headers are refused before changing the current project',()=>{
+  const f=fixture();
+  for(const videoTime of ['1',NaN,Infinity,-1]){
+    assert.throws(()=>f.restore({...baked,source:{kind:'external',videoTime}}),/video position/);
+  }
+  assert.throws(()=>f.restore({...baked,source:{kind:'generated',videoTime:1}}),/video position/);
+  const still={frame:1,time:25};
+  assert.throws(()=>f.restore({...baked,still,trailPng:'data:image/png;base64,abc'}),/trail frame/);
+  const oversized=Buffer.from(baked.source.bakedPng.split(',')[1],'base64');
+  oversized.writeUInt32BE(2000001,16);
+  assert.throws(()=>f.restore({...baked,still,trailPng:'data:image/png;base64,'+oversized.toString('base64')}),/2 MP/);
+  assert.equal(f.images.length,0);
+  assert.equal(f.applied.length,0);
+});
+
+test('baked input and optional prior frame commit together only after both decode',()=>{
+  const f=fixture(),project={...baked,still:{time:50,frame:2},trailPng:baked.source.bakedPng};
+  f.restore(project);
+  f.images[0].onload();
+  assert.equal(f.applied.length,0);
+  f.images[1].onerror();
+  assert.equal(f.applied.length,0);
+  f.restore(project);
+  f.images[3].onload();
+  assert.equal(f.applied.length,0);
+  f.images[2].onload();
+  assert.equal(f.applied.length,1);
+  assert.equal(f.applied[0][1],f.images[2]);
+  assert.equal(f.applied[0][2],f.images[3]);
+  assert.equal(f.timers.size,0);
 });
