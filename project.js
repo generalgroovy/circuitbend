@@ -14,8 +14,16 @@
     mathview:window.circuitbendMath?.exportState?.()||null,
     workspace:window.circuitbendWorkspace?.exportState?.()||null,
     viewer:window.circuitbendViewer?.exportState?.()||null,
-    source:{kind:missingProjectMedia?'external':media==='generated'?'generated':media==='baked'?'baked':'external',bakedPng:media==='baked'&&sourceCanvas.width?sourceCanvas.toDataURL('image/png'):null}
+    source:projectSource()
   });
+  function projectSource(){
+    if(media==='baked')return {kind:'baked',bakedPng:sourceCanvas.toDataURL('image/png')};
+    // Keep only the role of a local file, never its path, name or pixels.
+    const usesImport=media==='generated'&&inputMedia!=='none'&&
+      (genEngine.value==='reference'||$('overlayEnabled')?.checked);
+    if(missingGeneratorMedia||usesImport)return {kind:'external',role:'generator',bakedPng:null};
+    return {kind:missingProjectMedia||media!=='generated'?'external':'generated',bakedPng:null};
+  }
   function saveProject(){
     const json=JSON.stringify(projectState(),null,2),blob=new Blob([json],{type:'application/json'}),url=URL.createObjectURL(blob);
     download(`circuitbend-${slug(seedEl.value||'project')||'project'}.json`,url);
@@ -30,16 +38,23 @@
   function restoreProject(p,revision=beginSourceChange()){
     if(revision!==sourceRevision)return;
     if(!p||p.format!=='circuitbend-project')throw new Error('Not a Circuitbend project file');
-    if(p.version!=null&&+p.version>VERSION)throw new Error(`Project version ${p.version} is newer than this app supports`);
+    // Older files may omit the version and source, or use a numeric string.
+    if(p.version!==undefined){
+      const version=typeof p.version==='string'&&/^\d+$/.test(p.version)?Number(p.version):p.version;
+      if(!Number.isSafeInteger(version)||version<1)throw new Error('Invalid project version');
+      if(version>VERSION)throw new Error(`Project version ${version} is newer than this app supports`);
+    }
+    if(p.source!=null&&!['generated','baked','external'].includes(p.source.kind))throw new Error('Invalid project source');
+    if(p.source?.kind!=='baked'){applyProject(p);return}
     const baked=p.source?.bakedPng;
-    if(p.source?.kind!=='baked'||!baked){applyProject(p);return}
-    if(typeof baked!=='string'||!baked.startsWith('data:image/png;base64,'))throw new Error('Baked source must be an embedded PNG');
+    if(typeof baked!=='string'||!baked.startsWith('data:image/png;base64,iVBORw0KGgo'))throw new Error('Baked source must be an embedded PNG');
     const restoreImg=new Image();let timeout;
     const cleanup=()=>{clearTimeout(timeout);restoreImg.onload=restoreImg.onerror=null;restoreImg.removeAttribute('src');pendingRestoreCleanup=null};
     pendingRestoreCleanup=cleanup;
-    const failed=()=>{if(revision!==sourceRevision)return;cleanup();mediaStatus('The baked image could not be restored. Your current source and settings are unchanged.',true)};
+    const active=()=>revision===sourceRevision&&pendingRestoreCleanup===cleanup;
+    const failed=()=>{if(!active())return;cleanup();mediaStatus('The baked image could not be restored. Your current source and settings are unchanged.',true)};
     restoreImg.onload=()=>{
-      if(revision!==sourceRevision)return;
+      if(!active())return;
       if(!restoreImg.naturalWidth||!restoreImg.naturalHeight||restoreImg.naturalWidth*restoreImg.naturalHeight>32e6||Math.max(restoreImg.naturalWidth,restoreImg.naturalHeight)>16384){failed();return}
       clearTimeout(timeout);restoreImg.onload=restoreImg.onerror=null;pendingRestoreCleanup=null;applyProject(p,restoreImg);
     };
@@ -53,6 +68,10 @@
   }
   function applyProject(p,restoreImg=null){
     video.pause();pushUndo();stopAllSweeps();
+    // An extension may request a redraw while it is restoring its controls.
+    // Detach the old project's file before any such intermediate render.
+    ready=false;
+    releaseImportedMedia();
     const g=p.generator||{},e=p.effects||{},t=p.transport||{};setFxMix(e.mix);
     if(g.prompt!=null)promptEl.value=String(g.prompt);if(g.seed!=null)seedEl.value=String(g.seed);
     setSelect(genMode,g.mode);setSelect(genEngine,g.engine);setSelect(genMotion,g.motion);
@@ -73,9 +92,9 @@
     window.circuitbendViewer?.importState?.(p.viewer);
     syncModulationControls();
     if(restoreImg){sourceCanvas.width=restoreImg.naturalWidth;sourceCanvas.height=restoreImg.naturalHeight;sourceCtx.drawImage(restoreImg,0,0);media='baked';inputMedia='none';playing=false;restoreImg.removeAttribute('src')}
-    else{if(p.source?.kind==='external')inputMedia='none';media='generated';playing=genMotion.value!=='static';generateSource(0)}
-    ready=true;placeholder.style.display='none';resize();drawOnce();loopStart();sync(true);syncModulationControls();window.circuitbendWorkspace?.syncSource?.();mediaStatus();
-    setProjectMediaRequirement(p.source?.kind==='external');
+    else{media='generated';playing=genMotion.value!=='static'}
+    ready=true;placeholder.style.display='none';resetRenderClock();drawOnce();loopStart();sync(true);syncModulationControls();window.circuitbendWorkspace?.syncSource?.();mediaStatus();
+    setProjectMediaRequirement(p.source?.kind==='external',p.source?.role==='generator');
     if(missingProjectMedia){$('reloadProjectMedia').focus({preventScroll:true});$('projectMediaRecovery').scrollIntoView({block:'nearest'})}
   }
   saveBtn.addEventListener('click',saveProject);

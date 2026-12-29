@@ -34,7 +34,7 @@ const groups=[
 ];
 const presets={
   clean:{},xerox:{gray:true,contrast:80,poster:2,noise:20,scratch:25,dither:35},neon:{edge:90,glow:60,sat:180,rgb:18,scan:20},
-  acid:{sat:260,hue:80,poster:6,kaleido:5,strobe:15,bands:50,prism:30},cctv:{gray:true,contrast:34,bright:-12,noise:38,scan:65,vignette:55,scratch:35},
+  acid:{sat:260,hue:80,poster:6,kaleido:5,bands:50,prism:30},cctv:{gray:true,contrast:34,bright:-12,noise:38,scan:65,vignette:55,scratch:35},
   mosh:{poster:7,bits:5,rgb:18,blocks:22,sort:12,melt:20,echo:65,ghost:35,datamosh:45},ascii:{ascii:13,contrast:40,edge:20},
   thermal:{poster:8,sat:300,hue:-90,solar:120,noise:15,duotone:60},poster:{poster:5,half:14,contrast:25,sat:60,posterBurn:45,dither:20},
   fracture:{shred:55,blocks:45,blockDrift:180,rgb:24,tiles:4,blockInvert:50,displace:28},ritual:{kaleido:8,hue:120,edge:55,glow:45,vignette:42,tunnel:32},
@@ -46,7 +46,7 @@ const presets={
 };
 
 let s={...defaults},base={...defaults},rate={},lfo={},sweep={},groupEnabled={},keyGroup={};
-let media='none',inputMedia='none',ready=false,playing=false,last=0,lastDraw=0,frame=0,started=false,drawFps=0,fpsWindow=performance.now(),fpsFrames=0;
+let media='none',inputMedia='none',ready=false,playing=false,last=0,lastDraw=0,renderTime=0,frame=0,started=false,drawFps=0,fpsWindow=performance.now(),fpsFrames=0;
 let tmp=document.createElement('canvas'),tctx=tmp.getContext('2d',{willReadFrequently:true}),fx=document.createElement('canvas'),fctx=fx.getContext('2d',{willReadFrequently:true}),echo=document.createElement('canvas'),ectx=echo.getContext('2d',{willReadFrequently:true});
 let undoStack=[],fxRandom=Math.random,recorder=null,recordChunks=[],fxMix=1;
 const dryCanvas=document.createElement('canvas'),dryCtx=dryCanvas.getContext('2d');
@@ -111,8 +111,10 @@ let previewOriginal=false;
 function effectiveState(live){const out={...live};for(const[k,name]of Object.entries(keyGroup))if(groupEnabled[name]===false||(previewOriginal&&name!=='Render'))out[k]=defaults[k];return out}
 
 let mediaObjectUrl=null,pendingMedia=null,sourceRevision=0,pendingRestoreCleanup=null,missingProjectMedia=false;
-function setProjectMediaRequirement(required){
+let missingGeneratorMedia=false;
+function setProjectMediaRequirement(required,forGenerator=false){
   missingProjectMedia=!!required;
+  missingGeneratorMedia=missingProjectMedia&&forGenerator;
   const recovery=$('projectMediaRecovery');
   if(!required&&recovery.contains?.(document.activeElement))document.querySelector('#quickLook')?.focus();
   recovery.hidden=!missingProjectMedia;
@@ -120,6 +122,13 @@ function setProjectMediaRequirement(required){
 function beginSourceChange(){sourceRevision++;cancelMediaLoad();pendingRestoreCleanup?.();pendingRestoreCleanup=null;return sourceRevision}
 function mediaStatus(message='',error=false){const status=$('mediaStatus');status.textContent=message;status.dataset.error=String(error);status.hidden=!message;$('cancelMedia').hidden=!pendingMedia}
 function releaseMediaElement(element){element.onload=element.onloadeddata=element.onerror=null;element.pause?.();element.removeAttribute('src');if(element.tagName==='VIDEO')element.load()}
+function releaseImportedMedia(){
+  inputMedia='none';
+  releaseMediaElement(video);
+  releaseMediaElement(img);
+  if(mediaObjectUrl)URL.revokeObjectURL(mediaObjectUrl);
+  mediaObjectUrl=null;
+}
 function cancelMediaLoad(message=''){if(pendingMedia){const pending=pendingMedia;pendingMedia=null;clearTimeout(pending.timer);releaseMediaElement(pending.element);URL.revokeObjectURL(pending.url)}mediaStatus(message)}
 function load(f){
   beginSourceChange();
@@ -135,16 +144,22 @@ function load(f){
     if(!w||!h||w*h>32e6||Math.max(w,h)>16384){fail('Choose media up to 32 megapixels and 16,384 pixels per side. Your current source is unchanged.');return}
     clearTimeout(pending.timer);pendingMedia=null;
     element.onload=element.onloadeddata=element.onerror=null;
-    video.pause();releaseMediaElement(video);releaseMediaElement(img);
-    if(mediaObjectUrl)URL.revokeObjectURL(mediaObjectUrl);
+    releaseImportedMedia();
     mediaObjectUrl=url;
     if(kind==='image'){element.id='image';element.alt='Uploaded source';img.replaceWith(element);img=element}
     else{element.id='video';video.replaceWith(element);video=element}
-    media=inputMedia=kind;ready=true;playing=kind==='video';frame=0;placeholder.style.display='none';
     const restored=missingProjectMedia;
+    // A reference or overlay feeds the generator. Preserve its playback choice,
+    // including a pause made while the replacement was decoding.
+    const forGenerator=missingGeneratorMedia;
+    inputMedia=kind;
+    media=forGenerator?'generated':kind;
+    if(!forGenerator)playing=kind==='video';
+    ready=true;resetRenderClock();placeholder.style.display='none';
     setProjectMediaRequirement(false);
-    resize();drawOnce();loopStart();mediaStatus(restored?'Original media loaded. Restored project settings kept.':'');sync(false);
-    if(kind==='video')video.play().catch(()=>{if(video!==element||mediaObjectUrl!==url||media!=='video')return;playing=false;sync(false);mediaStatus('Video loaded. Press Play to start.')});
+    resize();drawOnce();loopStart();sync(false);
+    mediaStatus(forGenerator?'Generator media linked. Restored project settings kept.':restored?'Original media loaded. Restored project settings kept.':'');
+    if(media==='video')video.play().catch(()=>{if(video!==element||mediaObjectUrl!==url||media!=='video')return;playing=false;sync(false);mediaStatus('Video loaded. Press Play to start.')});
   };
   element.onerror=()=>fail('This file could not be opened. Try another image or video format. Your current source is unchanged.');
   if(kind==='image')element.onload=commit;
@@ -161,25 +176,148 @@ function refSize(){return inputMedia==='video'?[video.videoWidth,video.videoHeig
 function refSource(){return inputMedia==='video'?video:img}
 function size(){if(media==='generated'||media==='baked')return[sourceCanvas.width,sourceCanvas.height];if(media==='video')return[video.videoWidth,video.videoHeight];if(media==='image')return[img.naturalWidth,img.naturalHeight];return[0,0]}
 function src(){if(media==='generated'||media==='baked')return sourceCanvas;return media==='video'?video:img}
-function resize(){let[w,h]=size();if(!w)return;const q=clamp(+(quality?.value||.75),.2,1),sc=clamp(s.scale,.12,1)*q;w=Math.max(16,Math.floor(w*sc));h=Math.max(16,Math.floor(h*sc));if(canvas.width!==w||canvas.height!==h)for(const c of[canvas,tmp,fx,echo]){c.width=w;c.height=h}}
+function resize(maxPixels=Infinity,fullSize=false){
+  const [sw,sh]=size();
+  if(!sw||!sh)return;
+  const renderScale=groupEnabled.Render===false?defaults.scale:s.scale;
+  const liveScale=clamp(renderScale,.12,1)*clamp(+(quality?.value||.75),.2,1);
+  const scale=fullSize?1:Math.min(liveScale,Math.sqrt(maxPixels/(sw*sh)));
+  const w=Math.max(1,Math.floor(sw*scale)),h=Math.max(1,Math.floor(sh*scale));
+  // Assigning even an unchanged canvas dimension clears the feedback buffer.
+  for(const buffer of [canvas,tmp,fx,echo]){
+    if(buffer.width!==w)buffer.width=w;
+    if(buffer.height!==h)buffer.height=h;
+  }
+}
 function loopStart(){if(!started){started=true;last=performance.now();requestAnimationFrame(loop)}}
 function renderStaticIfNeeded(){if(ready&&!playing)drawOnce()}
-function loop(t){requestAnimationFrame(loop);if(!ready)return;const dt=Math.min(.1,(t-last)/1000||0);last=t;if(playing)mods(t/1000,dt);if(media==='video'&&video.paused&&!playing)return;if(!playing&&media!=='video')return;if(t-lastDraw<1000/s.fps)return;lastDraw=t;draw(t)}
-function drawOnce(){mods(performance.now()/1000,0);draw(performance.now())}
+// Playback owns the clock. A comparison, paused edit or export is a repaint,
+// never a request for a new noise pattern or a new generator frame.
+function resetRenderClock(){
+  frame=0;
+  renderTime=0;
+  last=lastDraw=performance.now();
+  ectx.clearRect(0,0,echo.width,echo.height);
+}
+function loop(t){
+  requestAnimationFrame(loop);
+  if(!ready||!playing)return;
+  const dt=clamp((t-last)/1000,0,.1);
+  last=t;
+  renderTime+=dt*1000;
+  mods(renderTime/1000,dt);
+  const fps=groupEnabled.Render===false?defaults.fps:s.fps;
+  if(t-lastDraw<1000/fps)return;
+  lastDraw=t;
+  frame++;
+  updateFps(t);
+  draw(renderTime,true,true);
+}
+function drawOnce(){
+  mods(renderTime/1000,0);
+  draw(renderTime);
+}
 function mods(time,dt){const masterSpeed=+(master?.value||1),ma=+(macroA?.value||0),mb=+(macroB?.value||0),beat=+(bpm?.value||120)/60;for(const k in ranges){const[min,max]=ranges[k];base[k]=clamp(base[k]+(rate[k]||0)*dt*masterSpeed,min,max);const m=lfo[k]||{mode:'off',amt:0,hz:1};let x=0,p=time*(m.mode==='beat'?beat:m.hz||1)*masterSpeed;if(m.mode==='sine')x=Math.sin(p*Math.PI*2);else if(m.mode==='tri')x=2*Math.abs(2*(p-Math.floor(p+.5)))-1;else if(m.mode==='square'||m.mode==='beat')x=Math.sin(p*Math.PI*2)>0?1:-1;else if(m.mode==='noise')x=mulberry32(hash32(`${fxSeed.value}|${k}|${Math.floor(time*10)}`))()*2-1;s[k]=clamp(base[k]+x*m.amt+(ma-mb)*m.amt*.2,min,max)}}
 function updateFps(t){fpsFrames++;if(t-fpsWindow>=500){drawFps=Math.round(fpsFrames*1000/(t-fpsWindow));fpsFrames=0;fpsWindow=t}}
-function draw(t,refreshSource=true){if(refreshSource&&media==='generated')generateSource(t/1000);resize();if(previewOriginal){ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(src(),0,0,canvas.width,canvas.height);sync(false);return}frame++;updateFps(t);fxRandom=mulberry32(hash32(`${fxSeed.value}|${frame}`));const w=canvas.width,h=canvas.height;if(!w||!h)return;tctx.clearRect(0,0,w,h);tctx.save();tctx.translate(w/2,h/2);tctx.drawImage(src(),-w/2,-h/2,w,h);tctx.restore();if(fxMix<1){if(dryCanvas.width!==w||dryCanvas.height!==h){dryCanvas.width=w;dryCanvas.height=h}dryCtx.clearRect(0,0,w,h);dryCtx.drawImage(tmp,0,0)}const live=s;s=effectiveState(live);ctx.clearRect(0,0,w,h);if(s.echo){ctx.globalAlpha=s.echo/100;ctx.drawImage(echo,0,0);ctx.globalAlpha=1}if(s.feedbackZoom)feedback(w,h);if(s.mirror){ctx.save();ctx.translate(w,0);ctx.scale(-1,1);ctx.drawImage(tmp,0,0);ctx.restore()}else if(s.kaleido>1)kaleido(w,h);else if(s.tiles>1)tiles(w,h);else wobble(w,h,t);if(s.ripples)ripple(w,h,t);if(s.displace)displace(w,h,t);if(s.rgb||s.chromaNoise)rgbShift(t);pixels(w,h);if(s.glow)glow(w,h);if(s.edge)edge(w,h);if(s.emboss)emboss(w,h);if(s.half)half(w,h);if(s.ascii)asciiFx(w,h);if(s.pixel>1)pixelFx(w,h);if(s.sort)sortPix(w,h);if(s.blocks)blocksFx(w,h);if(s.blockInvert)invertBlocks(w,h);if(s.datamosh)datamosh(w,h);if(s.melt)melt(w,h);if(s.shred)shred(w,h);if(s.lineOffset)lineOffset(w,h,t);if(s.tunnel)tunnel(w,h);if(s.prism)prism(w,h,t);if(s.ghost)ghost(w,h,t);if(s.scan)scan(w,h,t);if(s.scratch)scratches(w,h);if(s.bands)bands(w,h,t);if(s.strobe&&Math.sin(t/1000*s.strobeRate*Math.PI*2)>0)flash(w,h);if(s.vignette)vignette(w,h);ectx.clearRect(0,0,w,h);ectx.drawImage(canvas,0,0);if(fxMix<1){tctx.clearRect(0,0,w,h);tctx.drawImage(canvas,0,0);ctx.save();ctx.clearRect(0,0,w,h);ctx.globalAlpha=1-fxMix;ctx.drawImage(dryCanvas,0,0);ctx.globalCompositeOperation='lighter';ctx.globalAlpha=fxMix;ctx.drawImage(tmp,0,0);ctx.restore()}s=live;sync(false)}
+function draw(t,refreshSource=true,advance=false){
+  if(refreshSource&&media==='generated')generateSource(t/1000);
+  resize();
+  const w=canvas.width,h=canvas.height;
+  if(!w||!h)return;
+  ctx.clearRect(0,0,w,h);
+  if(previewOriginal||fxMix===0){
+    ctx.drawImage(src(),0,0,w,h);
+    sync(false);
+    return;
+  }
+  fxRandom=mulberry32(hash32(`${fxSeed.value}|${frame}`));
+  tctx.clearRect(0,0,w,h);
+  tctx.drawImage(src(),0,0,w,h);
+  if(fxMix<1){
+    if(dryCanvas.width!==w||dryCanvas.height!==h){dryCanvas.width=w;dryCanvas.height=h}
+    dryCtx.clearRect(0,0,w,h);
+    dryCtx.drawImage(tmp,0,0);
+  }
 
-function generatorConfig(){return{mode:genMode.value,engine:genEngine.value,motion:genMotion.value,seed:seedEl.value,prompt:promptEl.value.toLowerCase(),w:clamp(+genW.value||512,64,1024),h:clamp(+genH.value||512,64,1024),cell:clamp(+cellSize.value||8,2,32),speed:clamp(+genSpeed.value||1,0,4)}}
+  const live=s;
+  s=effectiveState(live);
+  try{
+    renderRack(w,h,t,advance);
+    // Keep the processed, unmixed signal for temporal effects. Repainting an
+    // idle frame must not feed that same frame back into itself.
+    if(advance){
+      ectx.clearRect(0,0,w,h);
+      ectx.drawImage(canvas,0,0);
+    }
+    if(fxMix<1)blendOriginal(w,h);
+  }finally{
+    s=live;
+  }
+  sync(false);
+}
+
+function renderRack(w,h,t,advance){
+  if(s.mirror){
+    ctx.save();ctx.translate(w,0);ctx.scale(-1,1);ctx.drawImage(tmp,0,0);ctx.restore();
+  }else if(s.kaleido>1)kaleido(w,h);
+  else if(s.tiles>1)tiles(w,h);
+  else wobble(w,h,t);
+
+  if(s.ripples)ripple(w,h,t);
+  if(s.displace)displace(w,h,t);
+  if(s.rgb||s.chromaNoise)rgbShift(t);
+  pixels(w,h);
+  if(s.glow)glow(w,h);
+  if(s.edge)edge(w,h);
+  if(s.emboss)emboss(w,h);
+  if(s.half)half(w,h);
+  if(s.ascii)asciiFx(w,h);
+  if(s.pixel>1)pixelFx(w,h);
+  if(s.sort)sortPix(w,h);
+  if(s.blocks)blocksFx(w,h);
+  if(s.blockInvert)invertBlocks(w,h);
+  if(s.datamosh)datamosh(w,h,advance);
+  if(s.melt)melt(w,h);
+  if(s.shred)shred(w,h);
+  if(s.lineOffset)lineOffset(w,h,t);
+  if(s.tunnel)tunnel(w,h);
+  if(s.prism)prism(w,h,t);
+  if(s.ghost)ghost(w,h,t);
+  if(s.scan)scan(w,h,t);
+  if(s.scratch)scratches(w,h);
+  if(s.bands)bands(w,h,t);
+  // Blend over the source, including opaque photographs.
+  if(advance&&s.echo){
+    ctx.save();ctx.globalAlpha=s.echo/100;ctx.drawImage(echo,0,0);ctx.restore();
+  }
+  if(advance&&s.feedbackZoom)feedback(w,h);
+  if(s.strobe&&Math.sin(t/1000*s.strobeRate*Math.PI*2)>0)flash(w,h);
+  if(s.vignette)vignette(w,h);
+}
+
+function blendOriginal(w,h){
+  tctx.clearRect(0,0,w,h);
+  tctx.drawImage(canvas,0,0);
+  ctx.save();
+  ctx.clearRect(0,0,w,h);
+  ctx.globalAlpha=1-fxMix;
+  ctx.drawImage(dryCanvas,0,0);
+  ctx.globalCompositeOperation='lighter';
+  ctx.globalAlpha=fxMix;
+  ctx.drawImage(tmp,0,0);
+  ctx.restore();
+}
+
+function generatorConfig(){return{mode:genMode.value,engine:genEngine.value,motion:genMotion.value,seed:seedEl.value,prompt:promptEl.value.toLowerCase(),w:clamp(Math.round(+genW.value)||512,64,4096),h:clamp(Math.round(+genH.value)||512,64,4096),cell:clamp(+cellSize.value||8,2,32),speed:clamp(+(genSpeed.value||1),0,4)}}
 function paletteFor(c){const h=hash32(`${c.seed}|${c.prompt}`)%360;let hues=[h,(h+42)%360,(h+178)%360,(h+300)%360];if(c.prompt.includes('warm'))hues=[10,28,48,340];if(c.prompt.includes('forest'))hues=[92,126,42,178];if(c.prompt.includes('water'))hues=[185,205,225,170];if(c.prompt.includes('space'))hues=[255,285,210,325];if(c.prompt.includes('monochrome'))hues=[h,h,h,h];if(c.prompt.includes('neon'))return hues.map((x,i)=>`hsl(${x} 100% ${i?58:38}%)`);return hues.map((x,i)=>`hsl(${x} ${c.prompt.includes('monochrome')?8:72}% ${34+i*11}%)`)}
 function motionTime(c,time){if(c.motion==='static')return 0;const t=time*c.speed;if(c.motion==='pulse')return Math.sin(t*2)*1.2;if(c.motion==='orbit')return t*1.8;if(c.motion==='wave')return t*2.6;return t}
 function generateSource(time=0){const c=generatorConfig();if(sourceCanvas.width!==c.w||sourceCanvas.height!==c.h){sourceCanvas.width=c.w;sourceCanvas.height=c.h}sourceCtx.imageSmoothingEnabled=false;if(c.engine==='reference'&&inputMedia!=='none'&&refSize()[0])drawReferenceGenerator(c,time);else if(c.engine==='cellular')drawCellular(c,time);else drawMath(c,time)}
 function drawMath(c,time){const pal=paletteFor(c),tt=motionTime(c,time),cs=c.cell,w=c.w,h=c.h,chars=' .:-=+*#%@';sourceCtx.fillStyle='#05060b';sourceCtx.fillRect(0,0,w,h);const sym=c.prompt.includes('symmetry')||c.prompt.includes('mirror'),rings=c.prompt.includes('ring')||c.prompt.includes('orb'),grid=c.prompt.includes('grid')||c.prompt.includes('circuit'),city=c.prompt.includes('city'),space=c.prompt.includes('space'),organic=c.prompt.includes('organic')||c.prompt.includes('forest');sourceCtx.font=`${Math.max(6,cs)}px ui-monospace,monospace`;sourceCtx.textBaseline='top';for(let y=0;y<h;y+=cs)for(let x=0;x<w;x+=cs){let u=(x-w/2)/Math.min(w,h),v=(y-h/2)/Math.min(w,h);if(sym)u=Math.abs(u);let q=Math.sin((u*11+tt)*2.2)+Math.cos((v*9-tt*.7)*2.4)+Math.sin((u+v)*17+tt*.9);if(rings)q+=Math.sin(Math.hypot(u,v)*42-tt*3)*1.4;if(grid)q+=Math.sin(u*70)*.35+Math.sin(v*70)*.35;if(organic)q+=Math.sin(u*9+Math.cos(v*8+tt))*1.1;if(city){const skyline=.18+coordNoise(Math.floor(x/cs),0,2)*.42;q+=y/h>1-skyline?2.5:-.8}if(space&&coordNoise(Math.floor(x/cs),Math.floor(y/cs),7)>.965)q+=4;const jitter=(coordNoise(Math.floor(x/cs),Math.floor(y/cs),Math.floor(tt*3))-0.5)*1.4;let n=clamp((q+jitter+3.6)/7.2,0,1),idx=Math.min(pal.length-1,Math.floor(n*pal.length));if(c.mode==='ascii'){sourceCtx.fillStyle=pal[idx];sourceCtx.fillText(chars[Math.min(chars.length-1,Math.floor(n*chars.length))],x,y)}else{sourceCtx.fillStyle=pal[idx];sourceCtx.fillRect(x,y,cs,cs);if(c.mode==='hybrid'&&n>.62){sourceCtx.fillStyle=n>.82?'#fff9':'#0009';sourceCtx.fillText(chars[Math.min(chars.length-1,Math.floor(n*chars.length))],x,y)}}}}
 function drawCellular(c,time){const pal=paletteFor(c),cs=c.cell,w=c.w,h=c.h,chars=' ·:+#@',step=Math.floor(motionTime(c,time)*5),gx=Math.ceil(w/cs),gy=Math.ceil(h/cs);sourceCtx.fillStyle='#03050a';sourceCtx.fillRect(0,0,w,h);sourceCtx.font=`${Math.max(6,cs)}px ui-monospace,monospace`;sourceCtx.textBaseline='top';for(let y=0;y<gy;y++)for(let x=0;x<gx;x++){let sum=0;for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)sum+=coordNoise((x+xx+gx)%gx,(y+yy+gy)%gy,step);const alive=sum/9>.51+(Math.sin(step*.3+x*.13-y*.09)*.035),n=alive?clamp((sum/9-.45)*3,0,1):coordNoise(x,y,step+99)*.16,idx=Math.min(pal.length-1,Math.floor(n*pal.length));sourceCtx.fillStyle=alive?pal[idx]:'#05070b';if(c.mode==='ascii')sourceCtx.fillText(chars[Math.min(chars.length-1,Math.floor(n*chars.length))],x*cs,y*cs);else{sourceCtx.fillRect(x*cs,y*cs,cs,cs);if(c.mode==='hybrid'&&alive){sourceCtx.fillStyle='#fff8';sourceCtx.fillText(chars[4],x*cs,y*cs)}}}}
 function drawReferenceGenerator(c,time){const[w,h]=refSize(),srcRef=refSource();sourceCtx.fillStyle='#000';sourceCtx.fillRect(0,0,c.w,c.h);sourceCtx.drawImage(srcRef,0,0,w,h,0,0,c.w,c.h);const cs=c.cell,small=document.createElement('canvas'),sc=small.getContext('2d',{willReadFrequently:true}),sw=Math.max(1,Math.ceil(c.w/cs)),sh=Math.max(1,Math.ceil(c.h/cs));small.width=sw;small.height=sh;sc.drawImage(sourceCanvas,0,0,sw,sh);const im=sc.getImageData(0,0,sw,sh),d=im.data,chars=' .:-=+*#%@';sourceCtx.fillStyle='#000';sourceCtx.fillRect(0,0,c.w,c.h);sourceCtx.font=`${Math.max(6,cs)}px ui-monospace,monospace`;sourceCtx.textBaseline='top';for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){const i=(y*sw+x)*4,br=(d[i]+d[i+1]+d[i+2])/765,shift=Math.sin(motionTime(c,time)+y*.12)*cs*.35,px=x*cs+shift,py=y*cs;if(c.mode==='ascii'){sourceCtx.fillStyle=`rgb(${d[i]},${d[i+1]},${d[i+2]})`;sourceCtx.fillText(chars[Math.floor(br*(chars.length-1))],px,py)}else{sourceCtx.fillStyle=`rgb(${d[i]},${d[i+1]},${d[i+2]})`;sourceCtx.fillRect(px,py,cs,cs);if(c.mode==='hybrid'&&br>.55){sourceCtx.fillStyle='#fff9';sourceCtx.fillText(chars[Math.floor(br*(chars.length-1))],px,py)}}}}
-function startGenerated(pushHistory=true){beginSourceChange();setProjectMediaRequirement(false);video.pause();if(pushHistory!==false)pushUndo();media='generated';ready=true;playing=genMotion.value!=='static';placeholder.style.display='none';generateSource(0);resize();drawOnce();loopStart();sync(false)}
+function startGenerated(pushHistory=true){beginSourceChange();setProjectMediaRequirement(false);video.pause();if(pushHistory!==false)pushUndo();media='generated';ready=true;playing=genMotion.value!=='static';placeholder.style.display='none';resetRenderClock();drawOnce();loopStart();sync(false)}
 function exportAscii(){if(!ready)return;const srcC=media==='generated'||media==='baked'?sourceCanvas:canvas,cols=80,ratio=srcC.height/srcC.width,rows=Math.max(8,Math.round(cols*ratio*.48)),c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});c.width=cols;c.height=rows;x.drawImage(srcC,0,0,cols,rows);const d=x.getImageData(0,0,cols,rows).data,chars=' .,:;irsXA253hMHGS#9B&@',lines=[];for(let y=0;y<rows;y++){let line='';for(let xx=0;xx<cols;xx++){const i=(y*cols+xx)*4,br=(d[i]+d[i+1]+d[i+2])/765;line+=chars[Math.floor(br*(chars.length-1))]}lines.push(line)}download('circuitbend-ascii.txt','data:text/plain;charset=utf-8,'+encodeURIComponent(lines.join('\n')))}
-function bakeOutput(){if(!ready||!canvas.width)return;beginSourceChange();setProjectMediaRequirement(false);video.pause();pushUndo();sourceCanvas.width=canvas.width;sourceCanvas.height=canvas.height;sourceCtx.drawImage(canvas,0,0);media='baked';ready=true;playing=false;inputMedia='none';echo.width=canvas.width;echo.height=canvas.height;ectx.clearRect(0,0,echo.width,echo.height);drawOnce();sync(false)}
+function bakeOutput(){if(!ready||!canvas.width)return;beginSourceChange();setProjectMediaRequirement(false);video.pause();pushUndo();sourceCanvas.width=canvas.width;sourceCanvas.height=canvas.height;sourceCtx.drawImage(canvas,0,0);media='baked';ready=true;playing=false;inputMedia='none';resetRenderClock();drawOnce();sync(false)}
 
 function wobble(w,h,t){if(!s.wobble){ctx.drawImage(tmp,0,0);return}for(let y=0;y<h;y+=2){const dx=Math.sin(y/h*s.wobbleFreq*Math.PI*2+t/1000*s.wave)*s.wobble;ctx.drawImage(tmp,0,y,w,2,dx,y,w,2)}}
 function ripple(w,h,t){fctx.clearRect(0,0,w,h);fctx.drawImage(canvas,0,0);for(let y=0;y<h;y+=2){const dx=Math.sin((y+t*.03)/h*s.rippleFreq*Math.PI*2)*s.ripples*.45;ctx.drawImage(fx,0,y,w,2,dx,y,w,2)}}
@@ -187,17 +325,141 @@ function displace(w,h,t){fctx.clearRect(0,0,w,h);fctx.drawImage(canvas,0,0);cons
 function kaleido(w,h){const n=Math.max(1,Math.floor(s.kaleido));ctx.save();ctx.translate(w/2,h/2);for(let i=0;i<n;i++){ctx.save();ctx.rotate(i*Math.PI*2/n);if(i%2)ctx.scale(-1,1);ctx.drawImage(tmp,-w/2,-h/2,w,h);ctx.restore()}ctx.restore()}
 function tiles(w,h){const n=Math.max(2,Math.floor(s.tiles));for(let y=0;y<n;y++)for(let x=0;x<n;x++){ctx.save();ctx.translate(x*w/n,y*h/n);if((x+y)%2)ctx.scale(-1,1);ctx.drawImage(tmp,0,0,w,h,((x+y)%2?-w/n:0),0,w/n,h/n);ctx.restore()}}
 function rgbShift(){const amp=s.rgb+s.chromaNoise*rnd()*.5,a=s.angle*Math.PI/180,dx=Math.cos(a)*amp,dy=Math.sin(a)*amp;ctx.globalCompositeOperation='screen';ctx.globalAlpha=.55;ctx.filter='sepia(1) saturate(8) hue-rotate(-45deg)';ctx.drawImage(canvas,dx,dy);ctx.filter='sepia(1) saturate(8) hue-rotate(75deg)';ctx.drawImage(canvas,-dx*.7,-dy*.7);ctx.filter='none';ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over'}
-function pixels(w,h){const imgd=ctx.getImageData(0,0,w,h),d=imgd.data,c=(259*(s.contrast+255))/(255*(259-s.contrast)),lev=s.poster||Math.pow(2,Math.round(s.bits)),bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];for(let i=0;i<d.length;i+=4){let r=c*(d[i]-128)+128+s.bright,g=c*(d[i+1]-128)+128+s.bright,b=c*(d[i+2]-128)+128+s.bright,[hh,ss,ll]=rgbToHsl(r,g,b);hh=(hh+s.hue/360+1)%1;ss=clamp(ss*(1+s.sat/100),0,1);[r,g,b]=hslToRgb(hh,ss,ll);if(s.gray){let y=.299*r+.587*g+.114*b;r=g=b=y}if(s.invert){r=255-r;g=255-g;b=255-b}if(s.solar&&((r+g+b)/3)>s.solar){r=255-r;g=255-g;b=255-b}if(s.duotone){const y=(r+g+b)/765,amt=s.duotone/100;r=r*(1-amt)+(40+220*y)*amt;g=g*(1-amt)+(20+80*y)*amt;b=b*(1-amt)+(120+120*(1-y))*amt}if(s.posterBurn){const y=(r+g+b)/3;if(y<80*s.posterBurn/100){r*=1.4;g*=.35;b*=.18}}if(lev<256){r=Math.round(r/255*(lev-1))/(lev-1)*255;g=Math.round(g/255*(lev-1))/(lev-1)*255;b=Math.round(b/255*(lev-1))/(lev-1)*255}if(s.noise){const n=(rnd()*2-1)*s.noise;r+=n;g+=n;b+=n}if(s.dither){const p=i/4,x=p%w,y=Math.floor(p/w),th=(bayer[(y%4)*4+(x%4)]/15-.5)*s.dither*2;r+=th;g+=th;b+=th}if(s.threshold){const y=.299*r+.587*g+.114*b,v=y>=s.threshold?255:0;r=g=b=v}d[i]=byte(r);d[i+1]=byte(g);d[i+2]=byte(b)}ctx.putImageData(imgd,0,0)}
-function edge(w,h){const im=ctx.getImageData(0,0,w,h),d=im.data,o=ctx.createImageData(w,h),od=o.data;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=(y*w+x)*4,a=(d[i]+d[i+1]+d[i+2])/3,b=(d[i+4]+d[i+5]+d[i+6])/3,c=(d[i+w*4]+d[i+w*4+1]+d[i+w*4+2])/3,e=Math.min(255,Math.abs(a-b)+Math.abs(a-c))*s.edge/40;od[i]=e;od[i+1]=e*.4+80;od[i+2]=255;od[i+3]=e}ctx.globalCompositeOperation='screen';ctx.putImageData(o,0,0);ctx.globalCompositeOperation='source-over'}
+function pixels(w,h){
+  // Zero delegates to Bits. Automation may sweep through fractional Poster values.
+  const levels = s.poster > 0 ? Math.max(2, Math.round(s.poster)) : 2 ** Math.round(s.bits);
+  const adjustColor = s.contrast || s.bright || s.hue || s.sat;
+  if (!adjustColor && !s.gray && !s.invert && !s.solar && !s.duotone && !s.posterBurn &&
+      levels === 256 && !s.noise && !s.dither && !s.threshold) return;
+
+  const image = ctx.getImageData(0,0,w,h), d = image.data;
+  const contrast = (259 * (s.contrast + 255)) / (255 * (259 - s.contrast));
+  const bayer = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i], g = d[i+1], b = d[i+2];
+    if (adjustColor) {
+      const [hue, saturation, light] = rgbToHsl(
+        contrast * (r - 128) + 128 + s.bright,
+        contrast * (g - 128) + 128 + s.bright,
+        contrast * (b - 128) + 128 + s.bright
+      );
+      [r,g,b] = hslToRgb((hue + s.hue/360 + 1) % 1, clamp(saturation * (1 + s.sat/100), 0, 1), light);
+    }
+    if (s.gray) r = g = b = .299*r + .587*g + .114*b;
+    if (s.invert) { r = 255-r; g = 255-g; b = 255-b; }
+    if (s.solar && (r+g+b)/3 > s.solar) { r = 255-r; g = 255-g; b = 255-b; }
+    if (s.duotone) {
+      const y = (r+g+b)/765, amount = s.duotone/100;
+      r = r*(1-amount) + (40+220*y)*amount;
+      g = g*(1-amount) + (20+80*y)*amount;
+      b = b*(1-amount) + (120+120*(1-y))*amount;
+    }
+    if (s.posterBurn && (r+g+b)/3 < 80*s.posterBurn/100) {
+      r *= 1.4; g *= .35; b *= .18;
+    }
+    if (levels < 256) {
+      const steps = levels - 1;
+      r = Math.round(r/255*steps)/steps*255;
+      g = Math.round(g/255*steps)/steps*255;
+      b = Math.round(b/255*steps)/steps*255;
+    }
+    if (s.noise) {
+      const noise = (rnd()*2-1)*s.noise;
+      r += noise; g += noise; b += noise;
+    }
+    if (s.dither) {
+      const p = i/4, x = p%w, y = Math.floor(p/w);
+      const offset = (bayer[(y%4)*4 + x%4]/15 - .5)*s.dither*2;
+      r += offset; g += offset; b += offset;
+    }
+    if (s.threshold) r = g = b = .299*r + .587*g + .114*b >= s.threshold ? 255 : 0;
+    d[i] = byte(r); d[i+1] = byte(g); d[i+2] = byte(b);
+  }
+  ctx.putImageData(image,0,0);
+}
+function edge(w,h){
+  const d=ctx.getImageData(0,0,w,h).data;
+  const layer=fctx.createImageData(w,h),out=layer.data;
+  const light=i=>(d[i]+d[i+1]+d[i+2])/3;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=(y*w+x)*4,a=light(i);
+    const strength=Math.min(255,Math.abs(a-light(i+4))+Math.abs(a-light(i+w*4)))*s.edge/40;
+    out[i]=strength;out[i+1]=strength*.4+80;out[i+2]=255;out[i+3]=strength;
+  }
+  // putImageData ignores compositing, so blend a separate layer via drawImage.
+  fctx.putImageData(layer,0,0);
+  ctx.save();ctx.globalCompositeOperation='screen';ctx.drawImage(fx,0,0);ctx.restore();
+}
 function glow(w,h){ctx.save();ctx.globalCompositeOperation='screen';ctx.globalAlpha=s.glow/120;ctx.filter=`blur(${Math.max(1,s.glow/10)}px) saturate(1.8)`;ctx.drawImage(canvas,0,0);ctx.filter='none';ctx.restore()}
 function emboss(w,h){fctx.clearRect(0,0,w,h);fctx.drawImage(canvas,0,0);ctx.save();ctx.globalAlpha=s.emboss/100;ctx.globalCompositeOperation='overlay';ctx.filter='grayscale(1) contrast(2)';ctx.drawImage(fx,-2,-2);ctx.globalCompositeOperation='difference';ctx.drawImage(fx,2,2);ctx.filter='none';ctx.restore()}
-function half(w,h){const st=Math.max(3,Math.floor(s.half));ctx.save();ctx.globalCompositeOperation='multiply';for(let y=0;y<h;y+=st)for(let x=0;x<w;x+=st){const p=ctx.getImageData(x,y,1,1).data,br=(p[0]+p[1]+p[2])/765;ctx.beginPath();ctx.fillStyle='#000';ctx.arc(x,y,(1-br)*st*.55,0,Math.PI*2);ctx.fill()}ctx.restore()}
+function half(w,h){
+  const step = Math.max(3, Math.floor(s.half));
+  // Read before drawing so every dot samples the same unmodified frame.
+  const d = ctx.getImageData(0,0,w,h).data;
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = '#000';
+  for (let y = 0; y < h; y += step) {
+    for (let x = 0; x < w; x += step) {
+      const i = (y*w+x)*4;
+      const brightness = (d[i]+d[i+1]+d[i+2])/765;
+      ctx.beginPath();
+      ctx.arc(x, y, (1-brightness)*step*.55, 0, Math.PI*2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
 function asciiFx(w,h){const st=Math.max(4,Math.floor(s.ascii)),im=ctx.getImageData(0,0,w,h),d=im.data,ch=' .:-=+*#%@';ctx.fillStyle='#05050a';ctx.fillRect(0,0,w,h);ctx.font=st+'px monospace';ctx.fillStyle='#dffcff';for(let y=0;y<h;y+=st)for(let x=0;x<w;x+=st){const i=(y*w+x)*4,br=(d[i]+d[i+1]+d[i+2])/765;ctx.fillText(ch[Math.floor(br*(ch.length-1))],x,y+st)}}
-function pixelFx(w,h){const p=Math.max(1,s.pixel),sw=Math.max(1,Math.floor(w/p)),sh=Math.max(1,Math.floor(h/p));tctx.clearRect(0,0,w,h);tctx.imageSmoothingEnabled=false;tctx.drawImage(canvas,0,0,sw,sh);ctx.imageSmoothingEnabled=false;ctx.drawImage(tmp,0,0,sw,sh,0,0,w,h);ctx.imageSmoothingEnabled=true}
-function sortPix(w,h){const im=ctx.getImageData(0,0,w,h),d=im.data,rows=Math.floor(h*s.sort/100);for(let n=0;n<rows;n++){const y=Math.floor(rnd()*h),row=[];for(let x=0;x<w;x++){const i=(y*w+x)*4,br=(d[i]+d[i+1]+d[i+2])/3;if(br>110)row.push([br,d[i],d[i+1],d[i+2],x])}row.sort((a,b)=>a[0]-b[0]);row.forEach((p,j)=>{const i=(y*w+p[4])*4;d[i]=row[j][1];d[i+1]=row[j][2];d[i+2]=row[j][3]})}ctx.putImageData(im,0,0)}
+function pixelFx(w,h){tctx.save();const p=Math.max(1,s.pixel),sw=Math.max(1,Math.floor(w/p)),sh=Math.max(1,Math.floor(h/p));tctx.clearRect(0,0,w,h);tctx.imageSmoothingEnabled=false;tctx.drawImage(canvas,0,0,sw,sh);ctx.imageSmoothingEnabled=false;ctx.drawImage(tmp,0,0,sw,sh,0,0,w,h);ctx.imageSmoothingEnabled=true;tctx.restore()}
+function sortPix(w,h){
+  const count = Math.floor(h * s.sort / 100);
+  if (!count || w < 2) return;
+  const image = ctx.getImageData(0,0,w,h), d = image.data;
+  const rows = Uint32Array.from({ length: h }, (_, i) => i);
+  const positions = new Uint32Array(w);
+  const colors = new Uint8Array(w * 3);
+  const offsets = new Uint32Array(766); // RGB sums range from 0 to 765.
+
+  for (let n = 0; n < count; n++) {
+    // Partial Fisher-Yates: one seeded draw per row, without replacement.
+    const pick = n + Math.floor(rnd() * (h-n));
+    const y = rows[pick];
+    rows[pick] = rows[n];
+    offsets.fill(0);
+    let length = 0;
+    for (let x = 0; x < w; x++) {
+      const i = (y*w+x)*4;
+      const sum = d[i]+d[i+1]+d[i+2];
+      if (sum <= 3*110) continue;
+      positions[length++] = i;
+      offsets[sum]++;
+    }
+    if (length < 2) continue;
+
+    // Stable counting sort. Stage RGB in brightness order, then scatter it
+    // into the original bright positions so dark gaps and alpha stay put.
+    let start = 0;
+    for (let sum = 331; sum < offsets.length; sum++) {
+      const frequency = offsets[sum];
+      offsets[sum] = start;
+      start += frequency;
+    }
+    for (let j = 0; j < length; j++) {
+      const i = positions[j], sum = d[i]+d[i+1]+d[i+2];
+      const out = offsets[sum]++ * 3;
+      colors[out] = d[i]; colors[out+1] = d[i+1]; colors[out+2] = d[i+2];
+    }
+    for (let j = 0; j < length; j++) {
+      const i = positions[j];
+      d[i] = colors[3*j]; d[i+1] = colors[3*j+1]; d[i+2] = colors[3*j+2];
+    }
+  }
+  ctx.putImageData(image,0,0);
+}
 function blocksFx(w,h){for(let i=0;i<s.blocks;i++){const bw=4+rnd()*s.blockSize,bh=4+rnd()*s.blockSize,x=rnd()*w,y=rnd()*h;ctx.drawImage(canvas,x,y,bw,bh,x+(rnd()*2-1)*s.blockDrift,y,bw,bh)}}
 function invertBlocks(w,h){for(let i=0;i<s.blockInvert/2;i++){const bw=10+rnd()*90,bh=10+rnd()*90,x=rnd()*Math.max(1,w-bw),y=rnd()*Math.max(1,h-bh);fx.width=Math.max(1,Math.floor(bw));fx.height=Math.max(1,Math.floor(bh));fctx.filter='invert(1) hue-rotate(90deg)';fctx.drawImage(canvas,x,y,bw,bh,0,0,bw,bh);fctx.filter='none';ctx.drawImage(fx,x,y)}fx.width=w;fx.height=h}
-function datamosh(w,h){ctx.save();ctx.globalAlpha=s.datamosh/130;const count=Math.floor(s.datamosh/4);for(let i=0;i<count;i++){const bh=2+rnd()*Math.max(4,h*.08),y=rnd()*Math.max(1,h-bh),shift=(rnd()*2-1)*(20+s.datamosh*1.8),source=rnd()>.45?echo:canvas;ctx.drawImage(source,0,y,w,bh,shift,y,w,bh)}ctx.restore()}
+function datamosh(w,h,advance){ctx.save();ctx.globalAlpha=s.datamosh/130;const count=Math.floor(s.datamosh/4);for(let i=0;i<count;i++){const bh=2+rnd()*Math.max(4,h*.08),y=rnd()*Math.max(1,h-bh),shift=(rnd()*2-1)*(20+s.datamosh*1.8),source=rnd()>.45&&advance?echo:canvas;ctx.drawImage(source,0,y,w,bh,shift,y,w,bh)}ctx.restore()}
 function melt(w,h){for(let x=0;x<w;x+=4)if(rnd()<s.melt/100)ctx.drawImage(canvas,x,0,3,h,x,rnd()*20,3,h)}
 function shred(w,h){for(let y=0;y<h;y+=8)if(rnd()<s.shred/100)ctx.drawImage(canvas,0,y,w,6,(rnd()*2-1)*80,y,w,6)}
 function lineOffset(w,h,t){for(let y=0;y<h;y+=5)if(rnd()<.25)ctx.drawImage(canvas,0,y,w,3,Math.sin(y*.07+t*.002)*s.lineOffset,y,w,3)}
@@ -227,7 +489,7 @@ $('fullBtn').onclick=()=>document.fullscreenElement?document.exitFullscreen():$(
 $('undoBtn').onclick=undoChange;$('resetBtn').onclick=()=>{pushUndo();stopAllSweeps();initState(false);sync(true);renderStaticIfNeeded()};
 $('randomBtn').onclick=()=>rand(.35);$('chaosBtn').onclick=()=>rand(1);$('disableAllBtn').onclick=()=>{pushUndo();for(const name in groupEnabled)groupEnabled[name]=false;sync(false);renderStaticIfNeeded()};$('enableAllBtn').onclick=()=>{pushUndo();for(const name in groupEnabled)groupEnabled[name]=true;sync(false);renderStaticIfNeeded()};
 $('snapBtn').onclick=()=>{if(!ready)return;try{download(media==='video'?'circuitbend-video-frame.png':'circuitbend-art.png',canvas.toDataURL('image/png'))}catch{mediaStatus('PNG export failed. Try a smaller preview size.',true)}};
-function rand(p){pushUndo();const r=mulberry32(hash32(`${fxSeed.value}|${Date.now()}|${p}`));for(const k in ranges){const[min,max]=ranges[k];setParam(k,+(min+r()*(max-min)*p).toFixed(2),true)}for(const k in defaults)if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.18*p;sync(true);renderStaticIfNeeded()}
+function rand(p){pushUndo();const r=mulberry32(hash32(`${fxSeed.value}|${Date.now()}|${p}`));for(const k in ranges){if(k==='strobe'||k==='strobeRate')continue;const[min,max]=ranges[k];setParam(k,+(min+r()*(max-min)*p).toFixed(2),true)}for(const k in defaults)if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.18*p;sync(true);renderStaticIfNeeded()}
 $('savePresetBtn').onclick=()=>{localStorage.setItem('circuitbend.snapshot',JSON.stringify(snapshot()));$('savePresetBtn').textContent='Saved';setTimeout(()=>$('savePresetBtn').textContent='Save snapshot',900)};
 $('loadPresetBtn').onclick=()=>{try{const x=JSON.parse(localStorage.getItem('circuitbend.snapshot')||'null');if(x){pushUndo();restoreSnapshot(x)}}catch(e){console.warn(e)}};
 quality.onchange=renderStaticIfNeeded;seedEl.onchange=()=>{if(media==='generated')startGenerated()};[genMode,genEngine,genMotion,genW,genH,cellSize,genSpeed].forEach(el=>el.onchange=()=>{if(media==='generated')startGenerated()});

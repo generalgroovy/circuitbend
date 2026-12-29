@@ -9,7 +9,7 @@ function fixture(){
   recovery.contains=node=>node===reload||node===keep;
   function element(tag){return{tagName:tag.toUpperCase(),naturalWidth:800,naturalHeight:600,videoWidth:1280,videoHeight:720,paused:false,pause(){this.paused=true},removeAttribute(){this.src=''},play(){this.paused=false;return Promise.resolve()},load(){},replaceWith(next){this.replaced=next}}}
   const oldVideo=element('video'),oldImage=element('img');
-  const context=vm.createContext({URL:{createObjectURL(file){const url=`blob:${created.length}`;created.push(file);return url},revokeObjectURL(url){revoked.push(url)}},document:{get activeElement(){return focused},querySelector:()=>quickLook,createElement(tag){const node=element(tag);nodes.push(node);return node}},$:id=>({mediaStatus:status,cancelMedia:cancel,projectMediaRecovery:recovery,reloadProjectMedia:reload,keepGeneratedSource:keep})[id],file:{click(){pickers++}},setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)},window:{addEventListener(){}},placeholder:{style:{}},video:oldVideo,img:oldImage,media:'generated',inputMedia:'none',ready:true,playing:true,frame:12,sync(){},resize(){},drawOnce(){},loopStart(){}});
+  const context=vm.createContext({URL:{createObjectURL(file){const url=`blob:${created.length}`;created.push(file);return url},revokeObjectURL(url){revoked.push(url)}},document:{get activeElement(){return focused},querySelector:()=>quickLook,createElement(tag){const node=element(tag);nodes.push(node);return node}},$:id=>({mediaStatus:status,cancelMedia:cancel,projectMediaRecovery:recovery,reloadProjectMedia:reload,keepGeneratedSource:keep})[id],file:{click(){pickers++}},setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)},window:{addEventListener(){}},placeholder:{style:{}},video:oldVideo,img:oldImage,media:'generated',inputMedia:'none',ready:true,playing:true,frame:12,resetRenderClock(){context.frame=0},sync(){},resize(){},drawOnce(){},loopStart(){}});
   vm.runInContext(source.slice(source.indexOf('let mediaObjectUrl='),source.indexOf('file.onchange=')),context);
   return{context,created,revoked,nodes,status,cancel,timers,oldVideo,oldImage,recovery,reload,keep,quickLook,pickers:()=>pickers,focus:node=>{focused=node},focused:()=>focused,load(type='image/png',size=20){context.selected={type,size,name:'sample'};vm.runInContext('load(selected)',context)},state(){return vm.runInContext('({media,inputMedia,ready,playing,mediaObjectUrl,pending:!!pendingMedia,missingProjectMedia})',context)}};
 }
@@ -56,4 +56,30 @@ test('keeping the generated placeholder resolves the requirement without changin
   stale();assert.equal(f.state().media,'generated');assert.equal(f.state().playing,true);assert.equal(f.state().pending,false);
   assert.deepEqual(f.revoked,['blob:0']);
   assert.equal(f.focused(),f.quickLook);assert.match(f.status.textContent,/settings are kept/);
+});
+
+test('generator relink survives cancellation and failure without switching to raw media',()=>{
+  for(const [type,kind,playing] of [['image/png','image',false],['video/mp4','video',true]]){
+    const f=fixture();
+    vm.runInContext('setProjectMediaRequirement(true,true)',f.context);
+    f.load(type);f.nodes[0].onerror();
+    f.load(type);f.cancel.onclick();
+    assert.equal(f.recovery.hidden,false);
+    f.load(type);f.context.playing=playing;
+    const loaded=f.nodes[2];
+    (loaded.onload||loaded.onloadeddata)();
+    assert.equal(f.state().media,'generated');assert.equal(f.state().inputMedia,kind);
+    assert.equal(f.state().playing,playing);assert.equal(f.recovery.hidden,true);
+    assert.equal(vm.runInContext('missingGeneratorMedia',f.context),false);
+    assert.match(f.status.textContent,/Generator media linked/);
+    f.load();f.nodes[3].onload();
+    assert.equal(f.state().media,'image','the next normal import replaces the generator');
+  }
+});
+
+test('switching projects releases the old import including its viewer URL exactly once',()=>{
+  const f=fixture();f.load();f.nodes[0].onload();
+  vm.runInContext('releaseImportedMedia();releaseImportedMedia()',f.context);
+  assert.equal(f.state().inputMedia,'none');assert.equal(f.state().mediaObjectUrl,null);
+  assert.equal(f.nodes[0].src,'');assert.deepEqual(f.revoked,['blob:0']);
 });

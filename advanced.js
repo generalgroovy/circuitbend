@@ -38,7 +38,7 @@
     'Optical recursion':'Temporal echo, ghosting, prism and recursive feedback treatments.'
   };
   const paramHelp={
-    scale:'Internal effect resolution relative to the source. It does not change the source canvas size.',fps:'Maximum effect redraw rate.',bright:'Add or remove brightness.',contrast:'Expand or compress tonal contrast.',sat:'Color saturation.',hue:'Rotate hue.',rgb:'Separate RGB channels spatially.',poster:'Reduce colors into posterized steps.',bits:'Bit depth per channel.',noise:'Seeded pixel noise.',pixel:'Pixel block size.',sort:'Pixel sorting strength.',blocks:'Number of glitch blocks.',blockSize:'Maximum corruption block size.',blockDrift:'Horizontal block displacement.',scan:'Scanline opacity.',wobble:'Horizontal line warp.',wobbleFreq:'Number of wobble bands.',wave:'Wobble animation speed/direction.',edge:'Edge detection amount.',half:'Halftone size/amount.',ascii:'ASCII effect cell size.',solar:'Solarization threshold.',melt:'Vertical melt probability.',shred:'Horizontal shred probability.',kaleido:'Kaleidoscope segment count.',tiles:'Repeated tile count.',vignette:'Corner darkening.',strobe:'Flash intensity; use cautiously.',strobeRate:'Flash frequency.',glow:'Bloom-like screen blend.',emboss:'Emboss edge depth.',duotone:'Two-tone mapping amount.',bands:'Animated color band amount.',bandSpeed:'Color band motion.',tunnel:'Recursive tunnel copies.',prism:'Chromatic rotational copies.',ghost:'Offset temporal-style copy.',echo:'Previous-frame persistence.',ripples:'Wave displacement amount.',rippleFreq:'Ripple density.',scratch:'Scratch count/opacity.',posterBurn:'High-contrast poster burn.',blockInvert:'Random inverted blocks.',lineOffset:'Horizontal line offsets.',chromaNoise:'Seeded channel jitter.',dither:'Ordered dither amount.',threshold:'Luminance cut-off.',displace:'Band displacement strength.',feedbackZoom:'Zoom applied to frame feedback.',datamosh:'Temporal slice corruption.'
+    scale:'Internal effect resolution relative to the source. It does not change the source canvas size.',fps:'Maximum effect redraw rate.',bright:'Add or remove brightness.',contrast:'Expand or compress tonal contrast.',sat:'Color saturation.',hue:'Rotate hue.',rgb:'Separate RGB channels spatially.',poster:'Levels per channel. 0 disables posterization, 1 and 2 give two levels.',bits:'Bit depth per channel.',noise:'Seeded pixel noise.',pixel:'Pixel block size.',sort:'Percent of rows sorted by brightness. Darks stay in place.',blocks:'Number of glitch blocks.',blockSize:'Maximum corruption block size.',blockDrift:'Horizontal block displacement.',scan:'Scanline opacity.',wobble:'Horizontal line warp.',wobbleFreq:'Number of wobble bands.',wave:'Wobble animation speed/direction.',edge:'Edge detection amount.',half:'Halftone size/amount.',ascii:'ASCII effect cell size.',solar:'Solarization threshold.',melt:'Vertical melt probability.',shred:'Horizontal shred probability.',kaleido:'Kaleidoscope segment count.',tiles:'Repeated tile count.',vignette:'Corner darkening.',strobe:'Flashing light during playback. Leave at zero to disable.',strobeRate:'Flash frequency.',glow:'Bloom-like screen blend.',emboss:'Emboss edge depth.',duotone:'Two-tone mapping amount.',bands:'Animated color band amount.',bandSpeed:'Color band motion.',tunnel:'Recursive tunnel copies.',prism:'Chromatic rotational copies.',ghost:'Offset temporal-style copy.',echo:'Previous-frame persistence.',ripples:'Wave displacement amount.',rippleFreq:'Ripple density.',scratch:'Scratch count/opacity.',posterBurn:'High-contrast poster burn.',blockInvert:'Random inverted blocks.',lineOffset:'Horizontal line offsets.',chromaNoise:'Seeded channel jitter.',dither:'Ordered dither amount.',threshold:'Luminance cut-off.',displace:'Band displacement strength.',feedbackZoom:'Zoom applied to frame feedback.',datamosh:'Temporal slice corruption.'
   };
 
   function addOption(select,value,label){if(select&&![...select.options].some(o=>o.value===value)){const o=document.createElement('option');o.value=value;o.textContent=label;select.appendChild(o)}}
@@ -108,8 +108,22 @@
   generateSource=function(time=0){const c=generatorConfig();if(c.engine==='gradient')drawGradient(c,time);else if(c.engine==='primitives')drawPrimitives(c,time);else if(c.engine==='calibration')drawCalibration(c,time);else if(c.engine==='waveform')drawWaveform(c,time);else if(c.engine==='mandala')drawMandala(c,time);else if(c.engine==='textsheet')drawTextSheet(c,time);else if(c.engine==='noise')drawNoise(c,time);else originalGenerateSource(time);drawOverlay(c,time)};
 
   function liveBudgetPixels(){return Math.max(.25,+(controlsAdv.renderBudget?.value||2))*1e6}
-  resize=function(){originalResize();const max=liveBudgetPixels(),pixels=canvas.width*canvas.height;if(pixels>max){const k=Math.sqrt(max/pixels),w=Math.max(16,Math.floor(canvas.width*k)),h=Math.max(16,Math.floor(canvas.height*k));for(const c of[canvas,tmp,fx,echo]){c.width=w;c.height=h}}updateResolutionReadout()};
-  function updateResolutionReadout(){if(!controlsAdv.resolutionReadout)return;const sw=sourceCanvas.width||size()[0]||0,sh=sourceCanvas.height||size()[1]||0,pix=sw*sh/1e6,live=canvas.width*canvas.height/1e6;controlsAdv.resolutionReadout.textContent=`source ${sw}×${sh} (${pix.toFixed(2)} MP) · live ${canvas.width}×${canvas.height} (${live.toFixed(2)} MP)`;controlsAdv.resolutionReadout.classList.toggle('budgetWarn',pix>liveBudgetPixels()/1e6);controlsAdv.resolutionReadout.classList.toggle('budgetHot',pix>12)}
+  // The synchronous export pass bypasses the preview budget. Encoding can run
+  // for longer, so it has its own busy flag and never changes the controls.
+  let fullSizePass=false;
+  resize=function(){
+    originalResize(liveBudgetPixels(),fullSizePass);
+    if(!fullSizePass)updateResolutionReadout();
+  };
+  function updateResolutionReadout(){
+    const readout=controlsAdv.resolutionReadout;
+    if(!readout)return;
+    const [sw,sh]=size(),pix=sw*sh/1e6,live=canvas.width*canvas.height/1e6;
+    const text=`source ${sw}×${sh} (${pix.toFixed(2)} MP) · live ${canvas.width}×${canvas.height} (${live.toFixed(2)} MP)`;
+    if(readout.textContent!==text)readout.textContent=text;
+    readout.classList.toggle('budgetWarn',pix>liveBudgetPixels()/1e6);
+    readout.classList.toggle('budgetHot',pix>12);
+  }
 
   function applySizePreset(){const v=controlsAdv.sizePreset?.value;if(!v||v==='custom')return;const [w,h]=v.split('x').map(Number);if(!w||!h)return;genW.value=w;genH.value=h;aspectRatio=w/h;if(media==='generated')startGenerated();else updateResolutionReadout()}
   function maintainAspect(changed){if(!controlsAdv.aspectLock?.checked)return;if(changed===genW)genH.value=Math.round((+genW.value||512)/aspectRatio);else genW.value=Math.round((+genH.value||512)*aspectRatio)}
@@ -123,18 +137,31 @@
     const [sw,sh]=size(),pixels=sw*sh;if(!sw||!sh)return;
     if(pixels>17e6){mediaStatus('Full-res PNG supports up to 17 megapixels. Use PNG for the current preview size.',true);return}
     exporting=true;controlsAdv.exportFullBtn.disabled=true;
-    const liveS=s,oldQ=quality.value,oldBudget=controlsAdv.renderBudget.value,oldFrame=frame;
+    const liveS=s,oldFrame=frame;
     const buffers=[];let encoded,filename;
     try{
       // Restore synchronously: an encode callback must never overwrite later edits.
       try{
-        for(const buffer of [canvas,tmp,fx,echo]){const copy=document.createElement('canvas');copy.width=buffer.width;copy.height=buffer.height;copy.getContext('2d').drawImage(buffer,0,0);buffers.push([buffer,copy])}
-        s={...s,scale:1};quality.value='1';controlsAdv.renderBudget.value=String(Math.max(2,Math.ceil(pixels/1e6)));
-        draw(performance.now(),false);filename=`circuitbend-${canvas.width}x${canvas.height}.png`;
+        const targets=[canvas,tmp,fx,echo];
+        if(fxMix<1)targets.push(dryCanvas);
+        for(const buffer of targets){
+          const copy=document.createElement('canvas');
+          copy.width=buffer.width;copy.height=buffer.height;
+          copy.getContext('2d').drawImage(buffer,0,0);
+          buffers.push([buffer,copy]);
+        }
+        fullSizePass=true;
+        draw(renderTime,false);
+        if(canvas.width!==sw||canvas.height!==sh)throw new Error('Unexpected full-size canvas dimensions');
+        filename=`circuitbend-${sw}x${sh}.png`;
         encoded=new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('The browser could not encode this image.')),'image/png'));
       }finally{
-        s=liveS;quality.value=oldQ;controlsAdv.renderBudget.value=oldBudget;frame=oldFrame;
-        for(const [buffer,copy] of buffers){buffer.width=copy.width;buffer.height=copy.height;buffer.getContext('2d').drawImage(copy,0,0);copy.width=copy.height=1}
+        fullSizePass=false;s=liveS;frame=oldFrame;
+        for(const [buffer,copy] of buffers){
+          buffer.width=copy.width;buffer.height=copy.height;
+          buffer.getContext('2d').drawImage(copy,0,0);
+          copy.width=copy.height=1;
+        }
         sync(true);
       }
       const blob=await encoded,url=URL.createObjectURL(blob);
@@ -159,7 +186,7 @@
   function setRackExpanded(group,expanded){group.classList.toggle('collapsed',!expanded);const button=group.querySelector('.rackToggle');if(button){button.textContent=expanded?'Close':'Adjust';button.setAttribute('aria-expanded',String(expanded))}}
   function groupKeys(name){return groups.find(g=>g[0]===name)?.[1]||[]}
   function resetGroup(name){pushUndo();for(const k of groupKeys(name)){base[k]=s[k]=defaults[k];rate[k]=0;lfo[k]={mode:'off',amt:0,hz:1};stopSweep(k)}groupEnabled[name]=true;sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
-  function randomizeGroup(name){pushUndo();const r=mulberry32(hash32(`${fxSeed.value}|${name}|${Date.now()}`));for(const k of groupKeys(name)){if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.22;else{const[min,max]=ranges[k];const strength=name==='Render'?.3:.72;base[k]=s[k]=+(min+(max-min)*r()*strength).toFixed(2)}}sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
+  function randomizeGroup(name){pushUndo();const r=mulberry32(hash32(`${fxSeed.value}|${name}|${Date.now()}`));for(const k of groupKeys(name)){if(k==='strobe'||k==='strobeRate')continue;if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.22;else{const[min,max]=ranges[k];const strength=name==='Render'?.3:.72;base[k]=s[k]=+(min+(max-min)*r()*strength).toFixed(2)}}sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
   function copyGroup(name){rackClipboard={name,values:Object.fromEntries(groupKeys(name).map(k=>[k,base[k]])),enabled:groupEnabled[name]!==false}}
   function pasteGroup(name){if(!rackClipboard)return;pushUndo();const target=groupKeys(name),sourceVals=Object.values(rackClipboard.values);target.forEach((k,i)=>{const val=rackClipboard.values[k]??sourceVals[i];if(val==null)return;if(typeof defaults[k]==='boolean')base[k]=s[k]=!!val;else setParam(k,+val,true)});groupEnabled[name]=rackClipboard.enabled;sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
 
@@ -188,7 +215,7 @@
   function setValue(el,v){if(el&&v!=null)el.value=String(v)}
   function importAdvancedState(a){if(!a)return;setValue(controlsAdv.paletteMode,a.paletteMode);setValue(controlsAdv.paletteShift,a.paletteShift);if(Array.isArray(a.palette))[controlsAdv.palette1,controlsAdv.palette2,controlsAdv.palette3,controlsAdv.palette4].forEach((el,i)=>setValue(el,a.palette[i]));const o=a.overlay||{};if(controlsAdv.overlayEnabled)controlsAdv.overlayEnabled.checked=!!o.enabled;setValue(controlsAdv.overlayBlend,o.blend);setValue(controlsAdv.overlayOpacity,o.opacity);setValue(controlsAdv.overlayFit,o.fit);setValue(controlsAdv.overlayScale,o.scale);setValue(controlsAdv.overlayRotate,o.rotate);setValue(controlsAdv.overlayX,o.x);setValue(controlsAdv.overlayY,o.y);const c=a.canvas||{};setValue(controlsAdv.sizePreset,c.sizePreset);if(controlsAdv.aspectLock&&c.aspectLock!=null)controlsAdv.aspectLock.checked=!!c.aspectLock;setValue(controlsAdv.renderBudget,c.renderBudget);setValue(controlsAdv.previewZoom,c.previewZoom);if(controlsAdv.pixelPreview&&c.pixelPreview!=null)controlsAdv.pixelPreview.checked=!!c.pixelPreview;setValue(controlsAdv.configMode,a.configMode);canvas.style.width=`${controlsAdv.previewZoom?.value||100}%`;canvas.closest('.preview')?.classList.toggle('pixelPreview',!!controlsAdv.pixelPreview?.checked);document.getElementById('app').classList.toggle('simpleConfig',controlsAdv.configMode?.value==='simple');resize();updateAdvancedState()}
   function updateAdvancedState(){updateResolutionReadout();renderActiveEffects()}
-  window.circuitbendAdvanced={exportState:exportAdvancedState,importState:importAdvancedState,applySourcePreset,exportFullResolution};
+  window.circuitbendAdvanced={exportState:exportAdvancedState,importState:importAdvancedState,drawOverlay,applySourcePreset,exportFullResolution};
 
   controlsAdv.configMode?.dispatchEvent(new Event('change'));controlsAdv.pixelPreview?.dispatchEvent(new Event('change'));controlsAdv.previewZoom?.dispatchEvent(new Event('input'));updateAdvancedState();setInterval(()=>{syncNumeric();renderActiveEffects();updateResolutionReadout()},500);
 })();

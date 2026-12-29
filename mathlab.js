@@ -559,12 +559,24 @@
   }
 
   function exportState(){readUI();return JSON.parse(JSON.stringify(state));}
-  function importState(value){if(!value||!concepts[value.engine])return;Object.assign(state,defaultsFor(value.engine),value);writeUI();genEngine.value=state.engine;saveLocal();}
+  function importState(value){
+    if(!value||!Object.hasOwn(concepts,value.engine))return;
+    const valid=defaultsFor(value.engine);
+    for(const key of Object.keys(valid)){
+      if(typeof value[key]===typeof valid[key])valid[key]=value[key];
+    }
+    Object.assign(state,valid);
+    writeUI();
+    readUI();
+    writeUI();
+    genEngine.value=state.engine;
+  }
 
   addEngineOptions();
   injectUI();
   loadLocal();
   writeUI();
+  readUI();
   bind();
   if(concepts[genEngine.value]){state.engine=genEngine.value;writeUI();}
   window.circuitbendMath={exportState,importState,applyRecipe,concepts:Object.keys(concepts)};

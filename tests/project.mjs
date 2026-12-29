@@ -9,7 +9,7 @@ function fixture(){
   vm.runInContext(source.slice(source.indexOf('  function restoreProject('),source.indexOf('  function applyProject(')),context);
   return{context,images,applied,errors,timers,restore(p){context.project=p;vm.runInContext('restoreProject(project)',context)},read(file){context.event={target:{files:[file],value:'selected'}};return vm.runInContext('loadProjectFile(event)',context)}};
 }
-const baked={format:'circuitbend-project',version:6,effects:{mix:.3},source:{kind:'baked',bakedPng:'data:image/png;base64,example'}};
+const baked={format:'circuitbend-project',version:6,effects:{mix:.3},source:{kind:'baked',bakedPng:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}};
 test('baked project commits settings only after successful decode; failure keeps current state',()=>{
   const f=fixture();f.restore(baked);assert.equal(f.applied.length,0);f.images[0].onerror();assert.equal(f.applied.length,0);assert.match(f.errors[0][0],/settings are unchanged/);
   f.restore(baked);f.images[1].onload();assert.equal(f.applied.length,1);assert.equal(f.applied[0][0].effects.mix,.3);assert.equal(f.timers.size,0);
@@ -25,15 +25,40 @@ test('invalid or oversized baked project is rejected before any settings apply',
   const f=fixture();assert.throws(()=>f.restore({...baked,version:99}),/newer/);assert.throws(()=>f.restore({...baked,source:{kind:'baked',bakedPng:'https://example.com/picture.png'}}),/embedded PNG/);f.restore(baked);f.images[0].naturalWidth=20000;f.images[0].onload();assert.equal(f.applied.length,0);
 });
 
+test('invalid headers and absent or mislabeled baked data cannot commit a project',()=>{
+  const f=fixture();
+  for(const version of [null,false,{},[],0,-1,'',1.25,'6.0','latest']){
+    assert.throws(()=>f.restore({...baked,version}),/version/);
+  }
+  for(const bakedPng of [undefined,null,'',123,'data:image/png;base64,','data:image/png;base64,R0lGODlh']){
+    assert.throws(()=>f.restore({...baked,source:{kind:'baked',bakedPng}}),/embedded PNG/);
+  }
+  assert.throws(()=>f.restore({...baked,source:{kind:'unknown'}}),/source/);
+  assert.equal(f.images.length,0);
+  assert.equal(f.applied.length,0);
+  for(const version of [undefined,1,'6'])f.restore({format:baked.format,version});
+  assert.equal(f.applied.length,3);
+});
+
+test('baked decode queued just before timeout cannot replace the current project',()=>{
+  const f=fixture();f.restore(baked);
+  const queued=f.images[0].onload;
+  [...f.timers.values()][0]();
+  queued();
+  assert.equal(f.applied.length,0);assert.equal(f.errors.length,1);
+});
+
 function appliedFixture(){
   const nodes=new Map();let focused='',scrolls=0,undos=0;
   const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,focus(){focused=id},scrollIntoView(){scrolls++}});return nodes.get(id)};
   const context=vm.createContext({VERSION:6,clone:value=>JSON.parse(JSON.stringify(value)),document:{querySelectorAll:()=>[]},$:node,
     video:{pause(){}},pushUndo(){undos++},stopAllSweeps(){},setFxMix:value=>{context.fxMix=value??1},clamp:(v,min,max)=>Math.max(min,Math.min(max,v)),
     defaults:{rgb:0},base:{rgb:1},s:{},groupEnabled:{Color:true},rate:{rgb:0},lfo:{rgb:{}},window:{},media:'image',inputMedia:'image',playing:false,missingProjectMedia:false,
-    setProjectMediaRequirement(value){context.missingProjectMedia=value;node('projectMediaRecovery').hidden=!value},
+    missingGeneratorMedia:false,fxMix:1,
+    releaseImportedMedia(){context.inputMedia='none'},
+    setProjectMediaRequirement(value,forGenerator=false){context.missingProjectMedia=value;context.missingGeneratorMedia=value&&forGenerator;node('projectMediaRecovery').hidden=!value},
     sourceCanvas:{width:64,height:48,toDataURL:()=>baked.source.bakedPng},sourceCtx:{drawImage(){}},placeholder:{style:{}},
-    generateSource(){context.generatedWith=context.inputMedia},resize(){},drawOnce(){},loopStart(){},sync(){},mediaStatus(){}});
+    generateSource(){context.generatedWith=context.inputMedia},resize(){},resetRenderClock(){},drawOnce(){context.generateSource()},loopStart(){},sync(){},mediaStatus(){}});
   for(const name of ['promptEl','seedEl','genMode','genEngine','genMotion','genW','genH','cellSize','genSpeed','fxSeed','master','macroA','macroB','bpm','quality'])context[name]={value:name==='genMotion'?'static':'100',options:['static','math','reference','pixel'].map(value=>({value}))};
   vm.runInContext(source.slice(source.indexOf('  const projectState='),source.indexOf('  function saveProject(')),context);
   vm.runInContext(source.slice(source.indexOf('  function setSelect('),source.indexOf('  function restoreProject(')),context);
@@ -57,8 +82,39 @@ test('generated, legacy and embedded project restoration clear obsolete media re
     const f=appliedFixture();f.context.setProjectMediaRequirement(true);
     const image=kind==='baked'?{naturalWidth:32,naturalHeight:24,removeAttribute(){}}:null;
     f.apply(kind==='legacy'?{}:{source:{kind}},image);
+    assert.equal(f.context.inputMedia,'none','previous import detached before project render');
     assert.equal(f.node('projectMediaRecovery').hidden,true);assert.equal(f.context.missingProjectMedia,false);
     assert.equal(f.scrolls(),0);assert.equal(f.focused(),'');
     assert.equal(f.state().source.kind,kind==='baked'?'baked':'generated');
   }
+});
+
+test('reference and overlay projects remember the generator role without carrying the local file',()=>{
+  for(const engine of ['reference','math']){
+    const f=appliedFixture();
+    f.context.media='generated';f.context.genEngine.value=engine;
+    f.node('overlayEnabled').checked=engine==='math';
+    const saved=f.state();
+    assert.deepEqual({...saved.source},{kind:'external',role:'generator',bakedPng:null});
+    f.context.inputMedia='video';
+    f.context.window.circuitbendWebview={importState(){
+      assert.equal(f.context.ready,false);
+      assert.equal(f.context.inputMedia,'none');
+    }};
+    f.apply(saved);
+    assert.equal(f.context.generatedWith,'none');
+    assert.equal(f.node('projectMediaRecovery').hidden,false);
+    assert.deepEqual({...f.state().source},{...saved.source});
+    f.context.setProjectMediaRequirement(false);
+    assert.equal(f.state().source.kind,'generated');
+  }
+});
+
+test('an unrelated import alone does not make a procedural project depend on a file',()=>{
+  const f=appliedFixture();
+  f.context.media='generated';f.context.genEngine.value='math';
+  assert.equal(f.state().source.kind,'generated');
+  f.apply({source:{kind:'generated'},generator:{engine:'reference'}});
+  assert.equal(f.context.generatedWith,'none');
+  assert.equal(f.context.missingProjectMedia,false);
 });
