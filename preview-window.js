@@ -19,6 +19,7 @@
   function sourceInfo(kind=state.source){
     const video=byId('video'),image=byId('image');
     if(kind==='output'&&output.width&&output.height)return{element:output,w:output.width,h:output.height,label:'Processed output'};
+    if(kind==='source'&&(media==='image'||media==='video'))return sourceInfo('media');
     if(kind==='source'&&sourceCanvas.width&&sourceCanvas.height)return{element:sourceCanvas,w:sourceCanvas.width,h:sourceCanvas.height,label:'Source canvas'};
     if(kind==='media'){
       if(missingProjectMedia)return null;
@@ -72,6 +73,10 @@
 
   function applyFloat(){
     const b=byId('viewerFloat');
+    // Keep viewer controls off the artwork except when the preview floats.
+    const host=state.floating?preview:document.querySelector('.monitor .status');
+    const tools=byId('viewerTools');
+    if(host&&tools&&tools.parentElement!==host)host.prepend(tools);
     if(state.floating){
       const rect=preview.getBoundingClientRect();
       if(!Number.isFinite(state.w)||state.w<260)state.w=Math.max(320,rect.width);
@@ -157,7 +162,20 @@
     window.addEventListener('resize',()=>{if(!state.floating)return;const r=preview.getBoundingClientRect();state.x=clamp(r.left,-r.width+90,window.innerWidth-90);state.y=clamp(r.top,0,window.innerHeight-42);preview.style.left=`${state.x}px`;preview.style.top=`${state.y}px`;save()});
     bindDrag();applySource();applyZoom();applyPixel();applyFloat();
     if(!frameId)frameId=requestAnimationFrame(renderMirrors);
-    window.circuitbendViewer={exportState:()=>({...state}),importState:x=>{if(!x)return;Object.assign(state,x);state.source=['output','source','media'].includes(state.source)?state.source:'output';state.zoom=clamp(+state.zoom||100,25,400);applySource();applyZoom();applyPixel();applyFloat()},openPopup,dock:()=>{state.floating=false;applyFloat()},float:()=>{state.floating=true;applyFloat()}};
+    window.circuitbendViewer={exportState:()=>({...state}),importState:x=>{
+      if(!x)return;
+      if(['output','source','media'].includes(x.source))state.source=x.source;
+      if(Number.isFinite(x.zoom))state.zoom=clamp(x.zoom,25,400);
+      for(const key of ['floating','pixel'])if(typeof x[key]==='boolean')state[key]=x[key];
+      for(const key of ['x','y','w','h'])if(Number.isFinite(x[key])||x[key]===null)state[key]=x[key];
+      if(state.floating){
+        state.w=clamp(state.w||640,260,Math.max(260,innerWidth-16));
+        state.h=clamp(state.h||360,190,Math.max(190,innerHeight-16));
+        state.x=clamp(state.x||8,0,Math.max(0,innerWidth-state.w));
+        state.y=clamp(state.y||8,0,Math.max(0,innerHeight-state.h));
+      }
+      applySource();applyZoom();applyPixel();applyFloat();
+    },openPopup,dock:()=>{state.floating=false;applyFloat()},float:()=>{state.floating=true;applyFloat()}};
   }
 
   if(document.readyState==='complete')bind();else window.addEventListener('load',bind,{once:true});

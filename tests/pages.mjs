@@ -20,7 +20,7 @@ for(const ref of local){
   if(!target.startsWith(root+path.sep))throw new Error(`Asset escapes repository root: ${ref}`);
   if(!fs.existsSync(target))throw new Error(`Referenced asset missing: ${ref}`);
 }
-for(const required of ['style.css','advanced.css','main.js','project.js','advanced.js'])if(!local.includes(required))throw new Error(`GitHub Pages entrypoint does not reference ${required}`);
+for(const required of ['style.css','advanced.css','editor-state.js','main.js','project.js','advanced.js'])if(!local.includes(required))throw new Error(`GitHub Pages entrypoint does not reference ${required}`);
 for(const required of ['webview.css','webview.js','mathview.css','mathlab.js','streamlined.css','streamlined.js','preview-window.css','preview-window.js'])if(!fs.existsSync(path.join(root,required)))throw new Error(`Enhanced web asset missing: ${required}`);
 if(!/webview\.css/.test(advancedCss)||!/mathview\.css/.test(advancedCss)||/url\(["']?\//.test(advancedCss))throw new Error('advanced.css must import compact/math styles with relative Pages-safe URLs');
 if(!/s\.src=['"]webview\.js['"]/.test(projectJs))throw new Error('project.js must load webview.js with a relative Pages-safe URL');

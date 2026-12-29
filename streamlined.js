@@ -80,7 +80,7 @@
 
   function moveSecondaryActions(){
     const box=byId('moreActions');if(!box)return;
-    const ids=['fullBtn','undoBtn','resetBtn','randomBtn','chaosBtn','recordBtn','exportFullBtn','projectSaveBtn','asciiBtn','useOutputBtn'];
+    const ids=['fullBtn','undoBtn','redoBtn','resetBtn','randomBtn','chaosBtn','recordBtn','exportFullBtn','projectSaveBtn','asciiBtn','useOutputBtn'];
     for(const id of ids){const n=byId(id);if(n)box.appendChild(n)}
     const projectFile=byId('projectFile')?.closest('label');if(projectFile)box.appendChild(projectFile);
     const browserSave=byId('savePresetBtn'),browserLoad=byId('loadPresetBtn');if(browserSave)box.appendChild(browserSave);if(browserLoad)box.appendChild(browserLoad);
@@ -98,6 +98,7 @@
   function setTask(task,fromNavigation=false){
     if(!tasks[task])task='create';
     state.task=task;
+    arrangeSource();
     document.body.dataset.task=task;
     legacyTab(state.focus?tasks[task].legacy:'all');
     document.querySelectorAll('.taskTabs [data-task]').forEach(b=>{const active=b.dataset.task===task;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active))});
@@ -132,12 +133,90 @@
   function updateSummary(){
     const n=byId('streamSummary');if(!n)return;
     const w=+genW.value||sourceCanvas.width||0,h=+genH.value||sourceCanvas.height||0;
-    n.textContent=`${genEngine.value} · ${genMode.value} · ${w}×${h}`;
+    n.textContent=`${w} × ${h}`;
   }
 
   function simplifyLabels(){
     const title=document.querySelector('.generator .sectionTitle');if(title){const span=title.querySelector('span');if(span)span.textContent='source and generation'}
     const fxTitle=document.querySelector('.panel .sectionTitle span');if(fxTitle)fxTitle.textContent='presets';
+  }
+
+  function syncPreset(){
+    const select=byId('quickLook');
+    if(!select)return;
+    const matched=Object.keys(presets).find(name=>Object.keys(defaults).every(k=>
+      base[k]===(presets[name][k]??defaults[k])));
+    select.value=matched==='clean'?'':matched||'custom';
+  }
+
+  // A pin holds settings, never a bitmap. It can be auditioned on a moving
+  // source and swapping is an ordinary reversible edit.
+  let pinnedLook=null;
+  function clearPin(){
+    pinnedLook=null;
+    const swap=byId('swapLook');
+    if(!swap)return;
+    swap.hidden=byId('clearPin').hidden=true;
+    byId('pinLook').textContent='Pin FX';
+    byId('lookStatus').textContent='Pin a look to compare two FX settings.';
+  }
+  function buildLookTools(){
+    const row=el('div',{class:'lookTools'});
+    const pin=el('button',{id:'pinLook',text:'Pin FX',title:'Keep these FX settings for comparison on the current source'});
+    const swap=el('button',{id:'swapLook',text:'Swap FX',hidden:'',title:'Exchange current and pinned settings'});
+    const clear=el('button',{id:'clearPin',text:'Clear pin',hidden:''});
+    const message=el('span',{id:'lookStatus',role:'status',text:'Pin a look to compare two FX settings.'});
+    pin.addEventListener('click',()=>{
+      pinnedLook=captureLook();
+      pin.textContent='Update pin';
+      clear.hidden=swap.hidden=false;
+      message.textContent='FX pinned. Try another look, then swap.';
+    });
+    swap.addEventListener('click',()=>{
+      if(!pinnedLook)return;
+      const current=captureLook();
+      applyLook(pinnedLook);
+      pinnedLook=current;
+      if(previewOriginal)byId('compareOriginal').click();
+      sync(true);commitEdit();renderStaticIfNeeded(false);
+      message.textContent='FX swapped. Swap again to switch back.';
+    });
+    clear.addEventListener('click',()=>{clearPin();pin.focus()});
+    row.append(pin,swap,clear,message);
+    return row;
+  }
+
+  // Use one set of real controls at both sizes. Place quick controls above
+  // the canvas on phones and beside it on a wide source workspace.
+  const wide=window.matchMedia('(min-width:1000px)');
+  const positions=new Map();
+  function arrangeSource(){
+    const generator=document.querySelector('.generator');
+    const side=wide.matches&&state.focus&&state.task==='create';
+    document.body.classList.toggle('sourceSide',side);
+    const quick=document.querySelector('.quickMake');
+    const drop=byId('drop');
+    const seed=seedEl.closest('label'),motion=genMotion.closest('label');
+    if(!quick||!generator||!drop||!seed||!motion)return;
+    if(side&&!positions.size){
+      for(const ctrl of [quick,seed,motion,drop]){
+        const slot=document.createComment('compact control');
+        ctrl.before(slot);
+        positions.set(ctrl,slot);
+      }
+      byId('sourceSettings').before(quick);
+      byId('quickGenerate').before(seed,motion);
+      generator.appendChild(drop);
+    }else if(!side&&positions.size){
+      for(const [ctrl,slot] of positions)slot.replaceWith(ctrl);
+      positions.clear();
+    }
+  }
+
+  function syncComparison(){
+    const compare=byId('compareOriginal');
+    compare.textContent=previewOriginal?'Show processed':'Compare original';
+    compare.setAttribute('aria-pressed',String(previewOriginal));
   }
 
   function buildPreviewWorkflow(){
@@ -147,36 +226,53 @@
     const select=el('select',{id:'quickLook','aria-label':'FX preset'});
     select.appendChild(el('option',{value:'',text:'FX preset…'}));
     document.querySelectorAll('[data-preset]').forEach(button=>select.appendChild(el('option',{value:button.dataset.preset,text:button.textContent})));
-    select.addEventListener('change',()=>{if(!select.value)return;applyPreset(select.value);updateSummary()});
+    const custom=el('option',{value:'custom',text:'Custom FX'});
+    custom.disabled=true;
+    select.appendChild(custom);
+    select.addEventListener('change',()=>{
+      if(!select.value)return;
+      if(previewOriginal)compare.click();
+      applyPreset(select.value);updateSummary();
+    });
     const compare=el('button',{id:'compareOriginal',text:'Compare original','aria-pressed':'false'});
     compare.addEventListener('click',()=>{
       previewOriginal=!previewOriginal;
       window.circuitbendViewer?.importState({source:'output'});
-      compare.textContent=previewOriginal?'Show processed':'Compare original';
-      compare.setAttribute('aria-pressed',String(previewOriginal));
-      renderStaticIfNeeded();
+      syncComparison();
+      renderStaticIfNeeded(false);
     });
     const mixLabel=el('label',{class:'fxMixControl',for:'fxMix',text:'FX mix'});
     const mix=el('input',{id:'fxMix',type:'range',min:'0',max:'100',step:'1',value:String(fxMix*100),'aria-label':'FX mix'});
     const mixValue=el('output',{id:'fxMixValue',for:'fxMix',text:`${Math.round(fxMix*100)}%`});
-    let mixStart=null;
-    const beginMix=()=>{if(mixStart===null)mixStart=snapshot()};
-    const finishMix=()=>{if(mixStart&&mixStart.fxMix!==fxMix){undoStack.push(mixStart);if(undoStack.length>40)undoStack.shift();window.circuitbendWorkspace?.syncUndo()}mixStart=null};
-    mix.addEventListener('pointerdown',beginMix);
-    mix.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))beginMix()});
-    mix.addEventListener('input',()=>{beginMix();setFxMix(Number(mix.value)/100);renderStaticIfNeeded()});
-    mix.addEventListener('change',finishMix);mix.addEventListener('blur',finishMix);mix.addEventListener('pointercancel',finishMix);
+    mix.addEventListener('input',()=>{
+      setFxMix(Number(mix.value)/100);
+      stageEdit();
+      renderStaticIfNeeded(false);
+    });
+    for(const event of ['change','blur','pointercancel'])mix.addEventListener(event,finishEdit);
     mixLabel.append(mix,mixValue);
     tools.append(select,mixLabel,compare);
-    const undo=byId('undoBtn');if(undo)tools.appendChild(undo);
+    const history=el('div',{class:'historyTools',role:'group','aria-label':'Edit history'});
+    history.append(byId('undoBtn'),byId('redoBtn'));
+    tools.appendChild(history);
     stage.prepend(tools,preview);
-    if(status)preview.after(status);
+    if(status)preview.after(status,buildLookTools());
     const feedback=byId('mediaStatus')?.parentElement;if(feedback)tools.after(feedback);
     const active=byId('activeEffects');
-    if(active){const details=el('details',{class:'previewEffects'});details.append(el('summary',{text:'Adjusted effects'}),active);status?.after(details)}
+    if(active){const details=el('details',{class:'previewEffects'});details.append(el('summary',{text:'Adjusted effects'}),active);stage.querySelector('.lookTools')?.after(details)}
     const info=el('details',{id:'workspaceInfo',class:'workspaceInfo'});
-    info.innerHTML='<summary>How it works</summary><p>Generate a source or open your media. Choose an FX preset, then adjust FX mix. Save image captures the visible result as PNG. Try New variation for another pattern. Undo restores the previous seed, FX mix or effect settings.</p><p>Source options holds seed, size and motion. Math and Style go deeper into patterns, palettes and glyphs. Effects opens individual racks; Expert adds rate, LFO and sweep controls. Processing order is fixed.</p><p>Save project keeps editable settings, including workspace preferences. It does not include original imported media: keep those files too. Snapshots and saved looks stay in this browser.</p><p>Ctrl/Cmd+Enter: generate · Alt+1–5: workflow tabs · Space: playback outside controls.</p>';
+    info.innerHTML='<summary>How it works</summary><p>Generate a source or open your media. Choose an FX preset, then adjust FX mix. Save image captures the visible result as PNG. Try New variation for another pattern. Pin FX keeps one look while you try another. Swap FX exchanges the two. Undo and Redo step through edits on this source.</p><p>Use Source for seed, size and motion. Math and Style go deeper into patterns, palettes and glyphs. Effects opens individual racks; Expert adds rate, LFO and sweep controls. Processing order is fixed.</p><p>Save project keeps editable settings, including workspace preferences. It keeps imported files separate. Keep those originals too. Snapshots and saved looks stay in this browser.</p><p>Ctrl/Cmd+Enter generates. Alt+1–5 switches tabs. Space plays or pauses outside controls. Ctrl/Cmd+Z undoes an edit. Add Shift to redo.</p>';
     byId('moreActions')?.appendChild(info);
+    const monitor=el('div',{class:'monitor'});
+    for(const child of [...stage.children]){
+      if(child.matches('.generator,.drop'))continue;
+      monitor.appendChild(child);
+    }
+    stage.prepend(monitor);
+    const heading=el('div',{class:'sourceHeading'});
+    heading.append(el('h2',{text:'Source'}),el('span',{id:'streamSummary'}));
+    document.querySelector('.generator').prepend(heading);
+    wide.addEventListener('change',arrangeSource);
   }
 
   function buildExportTools(){
@@ -220,14 +316,25 @@
     observer.observe(genEngine,{childList:true,subtree:true});observer.observe(genMode,{childList:true,subtree:true});
     applyPreviewPin();applyFocus();updateSummary();
     window.circuitbendWorkspace={
-      syncUndo,
+      syncUndo,clearPin,syncPreset,syncComparison,
       syncSource:()=>{copySelectOptions(genEngine,byId('quickEngine'));copySelectOptions(genMode,byId('quickMode'));updateSummary()},
       syncMix:()=>{const mix=byId('fxMix'),value=byId('fxMixValue');if(mix)mix.value=String(Math.round(fxMix*100));if(value)value.textContent=`${Math.round(fxMix*100)}%`},
       exportState:()=>({...state}),
-      importState:x=>{if(!x)return;Object.assign(state,x);applyPreviewPin();applyFocus()},
+      importState:x=>{
+        if(!x)return;
+        if(typeof x.task==='string'&&Object.hasOwn(tasks,x.task))state.task=x.task;
+        for(const key of ['focus','previewPinned'])if(typeof x[key]==='boolean')state[key]=x[key];
+        applyPreviewPin();applyFocus();
+      },
       setTask,
       setFocus:value=>{state.focus=!!value;applyFocus()}
     };
+    for(const panel of [byId('mathLab'),byId('artLab')]){
+      if(!panel)continue;
+      panel.addEventListener('input',()=>{stageEdit();window.circuitbendWorkspace.syncSource()});
+      for(const event of ['change','focusout','pointercancel'])panel.addEventListener(event,finishEdit);
+    }
+    resetHistory();
   }
 
   if(document.readyState==='complete')bind();else window.addEventListener('load',bind,{once:true});

@@ -145,7 +145,8 @@
   function activate() {
     genEngine.value = state.engine;
     if (media !== 'generated') startGenerated();
-    else renderStaticIfNeeded();
+    else {renderStaticIfNeeded();commitEdit()}
+    window.circuitbendWorkspace?.syncSource?.();
     saveLocal();
   }
 
@@ -555,12 +556,12 @@
     for(const id of ['mathA','mathB','mathC','mathD','mathDetail','mathZoom','mathCX','mathCY','mathDensity','mathSymmetry','mathLine','mathColor','mathAnimate'])byId(id)?.addEventListener('input',()=>{readUI();genEngine.value=state.engine;renderStaticIfNeeded();});
     byId('mathExplore')?.addEventListener('click',explore);
     byId('mathReset')?.addEventListener('click',()=>{Object.assign(state,defaultsFor(state.engine));writeUI();activate();});
-    genEngine.addEventListener('change',()=>{if(concepts[genEngine.value]){Object.assign(state,defaultsFor(genEngine.value));writeUI();saveLocal();}});
+    genEngine.addEventListener('change',()=>{if(concepts[genEngine.value]){Object.assign(state,defaultsFor(genEngine.value));writeUI();saveLocal();}},true);
   }
 
-  function exportState(){readUI();return JSON.parse(JSON.stringify(state));}
+  function exportState(){return {...state}}
   function importState(value){
-    if(!value||!Object.hasOwn(concepts,value.engine))return;
+    if(typeof value?.engine!=='string'||!Object.hasOwn(concepts,value.engine))return;
     const valid=defaultsFor(value.engine);
     for(const key of Object.keys(valid)){
       if(typeof value[key]===typeof valid[key])valid[key]=value[key];

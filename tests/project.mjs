@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+const main=readFileSync(new URL('../main.js',import.meta.url),'utf8');
+const model=readFileSync(new URL('../editor-state.js',import.meta.url),'utf8');
 const source=readFileSync(new URL('../project.js',import.meta.url),'utf8');
 function fixture(){
   const images=[],applied=[],errors=[],timers=new Map();let timer=0;
@@ -34,6 +36,8 @@ test('invalid headers and absent or mislabeled baked data cannot commit a projec
     assert.throws(()=>f.restore({...baked,source:{kind:'baked',bakedPng}}),/embedded PNG/);
   }
   assert.throws(()=>f.restore({...baked,source:{kind:'unknown'}}),/source/);
+  assert.throws(()=>f.restore({...baked,effects:{base:[]}}),/record/);
+  assert.throws(()=>f.restore({...baked,source:{kind:'generated',role:'generator'}}),/role/);
   assert.equal(f.images.length,0);
   assert.equal(f.applied.length,0);
   for(const version of [undefined,1,'6'])f.restore({format:baked.format,version});
@@ -52,8 +56,8 @@ function appliedFixture(){
   const nodes=new Map();let focused='',scrolls=0,undos=0;
   const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,focus(){focused=id},scrollIntoView(){scrolls++}});return nodes.get(id)};
   const context=vm.createContext({VERSION:6,clone:value=>JSON.parse(JSON.stringify(value)),document:{querySelectorAll:()=>[]},$:node,
-    video:{pause(){}},pushUndo(){undos++},stopAllSweeps(){},setFxMix:value=>{context.fxMix=value??1},clamp:(v,min,max)=>Math.max(min,Math.min(max,v)),
-    defaults:{rgb:0},base:{rgb:1},s:{},groupEnabled:{Color:true},rate:{rgb:0},lfo:{rgb:{}},window:{},media:'image',inputMedia:'image',playing:false,missingProjectMedia:false,
+    video:{pause(){}},resetHistory(){undos++},stopAllSweeps(){},setFxMix:value=>{context.fxMix=value??1},clamp:(v,min,max)=>Math.max(min,Math.min(max,v)),
+    frame:0,renderTime:0,groups:[['Color',['rgb']]],ranges:{rgb:[0,120,1]},defaults:{rgb:0},base:{rgb:1},s:{},groupEnabled:{Color:true},rate:{rgb:0},lfo:{rgb:{}},window:{},media:'image',inputMedia:'image',playing:false,missingProjectMedia:false,
     missingGeneratorMedia:false,fxMix:1,
     releaseImportedMedia(){context.inputMedia='none'},
     setProjectMediaRequirement(value,forGenerator=false){context.missingProjectMedia=value;context.missingGeneratorMedia=value&&forGenerator;node('projectMediaRecovery').hidden=!value},
@@ -61,7 +65,9 @@ function appliedFixture(){
     generateSource(){context.generatedWith=context.inputMedia},resize(){},resetRenderClock(){},drawOnce(){context.generateSource()},loopStart(){},sync(){},mediaStatus(){}});
   for(const name of ['promptEl','seedEl','genMode','genEngine','genMotion','genW','genH','cellSize','genSpeed','fxSeed','master','macroA','macroB','bpm','quality'])context[name]={value:name==='genMotion'?'static':'100',options:['static','math','reference','pixel'].map(value=>({value}))};
   vm.runInContext(source.slice(source.indexOf('  const projectState='),source.indexOf('  function saveProject(')),context);
-  vm.runInContext(source.slice(source.indexOf('  function setSelect('),source.indexOf('  function restoreProject(')),context);
+  vm.runInContext(model,context);
+  vm.runInContext(main.slice(main.indexOf('function captureLook('),main.indexOf('function syncUndo(')),context);
+  vm.runInContext(main.slice(main.indexOf('function setSelect('),main.indexOf('function restoreSnapshot(')),context);
   vm.runInContext(source.slice(source.indexOf('  function applyProject('),source.indexOf('  saveBtn.addEventListener')),context);
   return{context,node,focused:()=>focused,scrolls:()=>scrolls,undos:()=>undos,apply(project,image=null){context.project=project;context.image=image;vm.runInContext('applyProject(project,image)',context)},state:()=>vm.runInContext('projectState()',context)};
 }

@@ -7,6 +7,7 @@ const webview=fs.readFileSync(new URL('../webview.js',import.meta.url),'utf8');
 const mathlab=fs.readFileSync(new URL('../mathlab.js',import.meta.url),'utf8');
 const streamlined=fs.readFileSync(new URL('../streamlined.js',import.meta.url),'utf8');
 const viewer=fs.readFileSync(new URL('../preview-window.js',import.meta.url),'utf8');
+new Function(fs.readFileSync(new URL('../editor-state.js',import.meta.url),'utf8'));
 new Function(js);
 new Function(project);
 new Function(advanced);
@@ -21,8 +22,8 @@ const advancedRefs=[...advanced.matchAll(/(?:byId|document\.getElementById)\(['"
 const missing=[...new Set([...referenced,...projectRefs,...advancedRefs].filter(id=>!htmlIds.has(id)))];
 if(missing.length)throw new Error(`Missing DOM ids referenced by core scripts: ${missing.join(', ')}`);
 for(const required of ['canvas','sourceCanvas','prompt','generateBtn','recordBtn','controls','projectSaveBtn','projectFile','sourcePreset','sizePreset','renderBudget','paletteMode','overlayEnabled','effectSearch','activeEffects','exportFullBtn'])if(!htmlIds.has(required))throw new Error(`Required sandbox element missing: ${required}`);
-for(const marker of ['function generateSource','function drawMath','function drawCellular','function toggleRecording','function effectiveState'])if(!js.includes(marker))throw new Error(`Core feature missing: ${marker}`);
-for(const marker of ['circuitbend-project','projectState','restoreProject','circuitbendAdvanced','circuitbendWebview','circuitbendMath','circuitbendWorkspace','circuitbendViewer','webview.js','mathlab.js','streamlined.js','preview-window.js'])if(!project.includes(marker))throw new Error(`Project/web loader feature missing: ${marker}`);
+for(const marker of ['function generateSource','function drawMath','function drawCellular','function toggleRecording','function effectiveState','circuitbendAdvanced','circuitbendWebview','circuitbendMath','function applySettings','function captureLook'])if(!js.includes(marker))throw new Error(`Core feature missing: ${marker}`);
+for(const marker of ['circuitbend-project','projectState','restoreProject','snapshot(true)','applySettings(p)','circuitbendWorkspace','circuitbendViewer','webview.js','mathlab.js','streamlined.js','preview-window.js'])if(!project.includes(marker))throw new Error(`Project/web loader feature missing: ${marker}`);
 for(const marker of ['drawCalibration','drawWaveform','drawMandala','drawTextSheet','drawNoise','drawOverlay','exportFullResolution','sourcePresets','randomizeGroup','renderActiveEffects','window.circuitbendAdvanced'])if(!advanced.includes(marker))throw new Error(`Advanced feature missing: ${marker}`);
 for(const marker of ['enhancedRender','effectiveCell','drawMaze','drawIsometric','drawPlasma','drawVoronoi','drawInterference','glyphSets','MAX_GLYPH_CELLS','window.circuitbendWebview','compactView'])if(!webview.includes(marker))throw new Error(`Web-view feature missing: ${marker}`);
 for(const marker of ['renderField','renderEscape','renderNewton','renderDomain','renderChladni','trajectory','renderClifford','renderDeJong','renderLorenz','renderLissajous','renderHarmonograph','renderSuperformula','renderRose','renderModular','renderPhyllotaxis','renderLogistic','renderUlam','renderHilbert','renderSierpinski','postProcess','window.circuitbendMath'])if(!mathlab.includes(marker))throw new Error(`Math Lab feature missing: ${marker}`);

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Streamlined offline generative media sandbox with pixel/ASCII, mathematical visuals and freely scalable live viewers",
   "scripts": {
-    "test": "node tests/smoke.mjs && node tests/pages.mjs && node --test tests/media.mjs tests/export.mjs tests/project.mjs tests/workspace.mjs tests/raster.mjs",
+    "test": "node tests/smoke.mjs && node tests/pages.mjs && node --test tests/media.mjs tests/export.mjs tests/project.mjs tests/workspace.mjs tests/raster.mjs tests/state.mjs tests/recording.mjs",
     "test:browser": "node tests/browser.mjs"
   },
   "engines": {

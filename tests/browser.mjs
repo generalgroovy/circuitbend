@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {serveEditor} from './serve.mjs';
+import {checkEdits} from './edit-browser.mjs';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
-import {chromium} from 'playwright';
-const server=spawn('python3',['-m','http.server','8910','--bind','127.0.0.1'],{stdio:'ignore'});
-const root='http://127.0.0.1:8910';
+import {chromium,firefox} from 'playwright';
+import {checkRecovery} from './recovery-browser.mjs';
+const evidence=process.env.CIRCUITBEND_EVIDENCE||'docs/evidence/browser';
+const remote=process.env.CIRCUITBEND_URL;
+const server=remote?null:await serveEditor();
+const root=remote||server.url;
 let browser;
 const results=[];
 try{
-  for(let i=0;i<80;i++){try{if((await fetch(root)).ok)break}catch{}await new Promise(r=>setTimeout(r,100))}
-  await mkdir('docs/evidence/browser',{recursive:true});
-  browser=await chromium.launch({headless:true});
+  await mkdir(evidence,{recursive:true});
+  const engine=process.env.CIRCUITBEND_BROWSER==='firefox'?firefox:chromium;
+  browser=await engine.launch({headless:true});
+  console.log(engine.name(),browser.version(),root);
   for(const viewport of [{width:1366,height:768},{width:390,height:844},{width:320,height:740}]){
+    console.log('Checking workflow at',viewport.width);
     const context=await browser.newContext({viewport,acceptDownloads:true});const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.goto(root);await page.locator('#fxMix').waitFor();await page.locator('#viewerOptions').waitFor();
     await page.waitForFunction(()=>parseFloat(getComputedStyle(document.getElementById('quickGenerate')).minHeight)>=40);
@@ -19,7 +25,7 @@ try{
     assert.equal(await page.locator('#sourceSettings').evaluate(n=>n.open),false);
     assert.equal(await page.locator('#outputSettings').evaluate(n=>n.open),false);
     const initialPreview=await page.locator('.preview').boundingBox();assert.ok(initialPreview.y<viewport.height-150,'first view contains a useful preview');
-    await page.screenshot({path:`docs/evidence/browser/${viewport.width}-first-use.png`,fullPage:false});
+    await page.screenshot({path:`${evidence}/${viewport.width}-first-use.png`,fullPage:false});
     const fittedWidth=(await page.locator('#canvas').boundingBox()).width;await page.locator('#viewerOptions > summary').click();await page.locator('#viewerZoom').press('End');assert.ok((await page.locator('#canvas').boundingBox()).width>fittedWidth*1.5,'viewer zoom changes rendered display size');await page.locator('#viewerFit').click();await page.locator('#viewerOptions > summary').click();
     // All tools remain reachable at narrow widths, including expanded expert controls.
     await page.locator('.taskTabs [data-task="fx"]').click();
@@ -47,12 +53,14 @@ try{
     await undo.click();assert.equal(await invert.isChecked(),false);assert.equal(await bright.inputValue(),'25');
     await undo.click();assert.equal(await bright.inputValue(),'1','typing multiple digits is one edit');
     await undo.click();assert.equal(await bright.inputValue(),'0');assert.ok(await undo.isDisabled());
+    await page.locator('#redoBtn').click();assert.equal(await bright.inputValue(),'1');
+    await undo.click();assert.equal(await bright.inputValue(),'0');
     await page.locator('#clearEffectSearch').click();
     await page.locator('#configMode').selectOption('expert');await page.locator('#expandRacksBtn').click();
     await page.locator('#globalSettings > summary').click();
     const panelBounds=await page.locator('.panel,.controls,.global,.group').evaluateAll(nodes=>nodes.map(n=>({name:n.className,client:n.clientWidth,scroll:n.scrollWidth})));assert.ok(panelBounds.every(b=>b.scroll<=b.client+1),JSON.stringify(panelBounds.filter(b=>b.scroll>b.client+1)));
     assert.ok(await page.locator('.mini:visible').count()>0);
-    await page.screenshot({path:`docs/evidence/browser/${viewport.width}-expert.png`,fullPage:false});
+    await page.screenshot({path:`${evidence}/${viewport.width}-expert.png`,fullPage:false});
     await page.locator('#collapseRacksBtn').click();
     await page.locator('.taskTabs [data-task="export"]').click();assert.equal(await page.locator('#exportTools').isVisible(),true);if(viewport.width<=980){assert.equal(await page.locator('#exportTools h2').evaluate(n=>n===document.activeElement),true);assert.ok((await page.locator('#exportTools h2').boundingBox()).y<viewport.height/2)}
     await page.locator('#outputSettings > summary').click();
@@ -88,7 +96,7 @@ try{
     assert.equal(await page.locator('#reloadProjectMedia').evaluate(n=>n===document.activeElement),true);
     assert.equal(await page.evaluate(()=>missingProjectMedia),true);
     assert.equal(await page.evaluate(()=>inputMedia),'none','a previous import must not silently become the restored original');
-    await page.screenshot({path:`docs/evidence/browser/${viewport.width}-project-recovery.png`,fullPage:false});
+    await page.screenshot({path:`${evidence}/${viewport.width}-project-recovery.png`,fullPage:false});
     await page.locator('#moreMenu > summary').click();
     const [unresolved]=await Promise.all([page.waitForEvent('download'),page.locator('#projectSaveBtn').click()]);
     assert.equal(JSON.parse(await readFile(await unresolved.path())).source.kind,'external','saving before recovery retains the media requirement');
@@ -118,7 +126,11 @@ try{
     await page.locator('#playBtn').click();
     const bounds=await page.evaluate(()=>({client:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));assert.ok(bounds.scroll<=bounds.client,'horizontal overflow');
     if(viewport.width<820){const heights=await page.locator('.top .actions button,.top .filebtn').evaluateAll(nodes=>nodes.filter(n=>n.getBoundingClientRect().height).map(n=>n.getBoundingClientRect().height));assert.ok(heights.every(h=>h>=44))}
-    assert.deepEqual(errors,[]);await page.screenshot({path:`docs/evidence/browser/${viewport.width}-workflow.png`,fullPage:false});results.push({viewport,png:[34,25],fullPng:[64,48],initialPreviewVisible:true,expertPanelsFit:true,searchRecovery:true,expertProjectRestored:true,externalMediaRecovery:true,missingMediaResave:true,failedRecoveryPreservesSettings:true,keepGeneratedSource:true,exactPreviewPreserved:true,legacyProjectRestored:true,errors});await context.close();
+    assert.deepEqual(errors,[]);await page.screenshot({path:`${evidence}/${viewport.width}-workflow.png`,fullPage:false});results.push({viewport,png:[34,25],fullPng:[64,48],initialPreviewVisible:true,expertPanelsFit:true,searchRecovery:true,expertProjectRestored:true,externalMediaRecovery:true,missingMediaResave:true,failedRecoveryPreservesSettings:true,keepGeneratedSource:true,exactPreviewPreserved:true,legacyProjectRestored:true,errors});await context.close();
   }
-  await writeFile('docs/evidence/browser/report.json',JSON.stringify({status:'passed',results},null,2)+'\n');console.log(JSON.stringify(results,null,2));
-}finally{await browser?.close();server.kill()}
+  console.log('Checking generator relinking and full-size export');
+  results.push(await checkRecovery(browser,root));
+  console.log('Checking history and frame stability');
+  results.push(await checkEdits(browser,root));
+  await writeFile(evidence+'/report.json',JSON.stringify({status:'passed',results},null,2)+'\n');console.log(JSON.stringify(results,null,2));
+}finally{await browser?.close();server?.close()}

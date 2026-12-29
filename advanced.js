@@ -125,10 +125,10 @@
     readout.classList.toggle('budgetHot',pix>12);
   }
 
-  function applySizePreset(){const v=controlsAdv.sizePreset?.value;if(!v||v==='custom')return;const [w,h]=v.split('x').map(Number);if(!w||!h)return;genW.value=w;genH.value=h;aspectRatio=w/h;if(media==='generated')startGenerated();else updateResolutionReadout()}
+  function applySizePreset(){const v=controlsAdv.sizePreset?.value;if(!v||v==='custom')return;const [w,h]=v.split('x').map(Number);if(!w||!h)return;genW.value=w;genH.value=h;aspectRatio=w/h;if(media==='generated')refreshGenerated();else updateResolutionReadout()}
   function maintainAspect(changed){if(!controlsAdv.aspectLock?.checked)return;if(changed===genW)genH.value=Math.round((+genW.value||512)/aspectRatio);else genW.value=Math.round((+genH.value||512)*aspectRatio)}
   function clampDimensions(){genW.value=clamp(+genW.value||512,64,4096);genH.value=clamp(+genH.value||512,64,4096);if(!controlsAdv.aspectLock?.checked)aspectRatio=(+genW.value)/(+genH.value)}
-  controlsAdv.sizePreset?.addEventListener('change',applySizePreset);controlsAdv.aspectLock?.addEventListener('change',()=>{aspectRatio=(+genW.value||512)/(+genH.value||512)});[genW,genH].forEach(el=>el.addEventListener('change',()=>{maintainAspect(el);clampDimensions();controlsAdv.sizePreset.value='custom';if(media==='generated')startGenerated();updateResolutionReadout()}));controlsAdv.renderBudget?.addEventListener('change',()=>{resize();renderStaticIfNeeded()});
+  controlsAdv.sizePreset?.addEventListener('change',applySizePreset);controlsAdv.aspectLock?.addEventListener('change',()=>{aspectRatio=(+genW.value||512)/(+genH.value||512)});[genW,genH].forEach(el=>el.addEventListener('change',()=>{maintainAspect(el);clampDimensions();controlsAdv.sizePreset.value='custom';refreshGenerated();updateResolutionReadout()}));controlsAdv.renderBudget?.addEventListener('change',()=>{resize();renderStaticIfNeeded(false);commitEdit()});
   controlsAdv.previewZoom?.addEventListener('input',()=>{canvas.style.width=`${controlsAdv.previewZoom.value}%`;canvas.style.height='auto'});controlsAdv.pixelPreview?.addEventListener('change',()=>canvas.closest('.preview')?.classList.toggle('pixelPreview',controlsAdv.pixelPreview.checked));
 
   let exporting=false;
@@ -174,7 +174,10 @@
   function applySourcePreset(){const p=sourcePresets[controlsAdv.sourcePreset?.value];if(!p)return;genEngine.value=p.engine;genMode.value=p.mode;genMotion.value=p.motion;promptEl.value=p.prompt;cellSize.value=p.cell;if(controlsAdv.paletteMode)controlsAdv.paletteMode.value=p.palette;startGenerated();updateAdvancedState()}
   controlsAdv.sourcePresetBtn?.addEventListener('click',applySourcePreset);
 
-  const redrawInputs=[controlsAdv.paletteMode,controlsAdv.paletteShift,controlsAdv.palette1,controlsAdv.palette2,controlsAdv.palette3,controlsAdv.palette4,controlsAdv.overlayEnabled,controlsAdv.overlayBlend,controlsAdv.overlayOpacity,controlsAdv.overlayFit,controlsAdv.overlayScale,controlsAdv.overlayRotate,controlsAdv.overlayX,controlsAdv.overlayY];redrawInputs.forEach(el=>el?.addEventListener('input',()=>{renderStaticIfNeeded();updateAdvancedState()}));
+  const redrawInputs=[controlsAdv.paletteMode,controlsAdv.paletteShift,controlsAdv.palette1,controlsAdv.palette2,controlsAdv.palette3,controlsAdv.palette4,controlsAdv.overlayEnabled,controlsAdv.overlayBlend,controlsAdv.overlayOpacity,controlsAdv.overlayFit,controlsAdv.overlayScale,controlsAdv.overlayRotate,controlsAdv.overlayX,controlsAdv.overlayY];for(const el of redrawInputs){
+    el?.addEventListener('input',()=>{stageEdit();renderStaticIfNeeded();updateAdvancedState()});
+    for(const event of ['change','blur','pointercancel'])el?.addEventListener(event,finishEdit);
+  }
 
   function enhanceRack(group){
     const name=group.dataset.group,head=group.querySelector('.groupHead');if(!head||head.dataset.enhanced)return;head.dataset.enhanced='1';const help=document.createElement('div');help.className='groupHelp';help.textContent=groupHelp[name]||'Effect controls.';head.after(help);
@@ -185,17 +188,110 @@
   }
   function setRackExpanded(group,expanded){group.classList.toggle('collapsed',!expanded);const button=group.querySelector('.rackToggle');if(button){button.textContent=expanded?'Close':'Adjust';button.setAttribute('aria-expanded',String(expanded))}}
   function groupKeys(name){return groups.find(g=>g[0]===name)?.[1]||[]}
-  function resetGroup(name){pushUndo();for(const k of groupKeys(name)){base[k]=s[k]=defaults[k];rate[k]=0;lfo[k]={mode:'off',amt:0,hz:1};stopSweep(k)}groupEnabled[name]=true;sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
-  function randomizeGroup(name){pushUndo();const r=mulberry32(hash32(`${fxSeed.value}|${name}|${Date.now()}`));for(const k of groupKeys(name)){if(k==='strobe'||k==='strobeRate')continue;if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.22;else{const[min,max]=ranges[k];const strength=name==='Render'?.3:.72;base[k]=s[k]=+(min+(max-min)*r()*strength).toFixed(2)}}sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
-  function copyGroup(name){rackClipboard={name,values:Object.fromEntries(groupKeys(name).map(k=>[k,base[k]])),enabled:groupEnabled[name]!==false}}
-  function pasteGroup(name){if(!rackClipboard)return;pushUndo();const target=groupKeys(name),sourceVals=Object.values(rackClipboard.values);target.forEach((k,i)=>{const val=rackClipboard.values[k]??sourceVals[i];if(val==null)return;if(typeof defaults[k]==='boolean')base[k]=s[k]=!!val;else setParam(k,+val,true)});groupEnabled[name]=rackClipboard.enabled;sync(true);syncNumeric();renderStaticIfNeeded();renderActiveEffects()}
+  function finishRack(){
+    commitEdit();sync(true);renderStaticIfNeeded(false);renderActiveEffects();
+  }
+  function resetGroup(name){
+    for(const k of groupKeys(name)){
+      base[k]=s[k]=defaults[k];
+      if(ranges[k]){rate[k]=0;lfo[k]={mode:'off',amt:0,hz:1};stopSweep(k)}
+    }
+    groupEnabled[name]=true;
+    finishRack();
+  }
+  function randomizeGroup(name){
+    const r=mulberry32(hash32(`${fxSeed.value}|${name}|${Date.now()}`));
+    for(const k of groupKeys(name)){
+      if(k==='strobe'||k==='strobeRate')continue;
+      if(typeof defaults[k]==='boolean')base[k]=s[k]=r()<.22;
+      else{
+        const [min,max]=ranges[k],strength=name==='Render'?.3:.72;
+        setParam(k,+(min+(max-min)*r()*strength).toFixed(2),true);
+      }
+    }
+    finishRack();
+  }
+  function copyGroup(name){
+    rackClipboard={name,values:Object.fromEntries(groupKeys(name).map(k=>[k,base[k]])),enabled:groupEnabled[name]!==false};
+  }
+  function pasteGroup(name){
+    if(!rackClipboard)return;
+    const sourceVals=Object.values(rackClipboard.values);
+    groupKeys(name).forEach((k,i)=>{
+      if(k==='strobe'&&rackClipboard.name!==name)return;
+      const val=rackClipboard.values[k]??sourceVals[i];
+      if(val==null)return;
+      if(typeof defaults[k]==='boolean')base[k]=s[k]=!!val;
+      else setParam(k,+val,true);
+    });
+    groupEnabled[name]=rackClipboard.enabled;
+    finishRack();
+  }
 
-  function enhanceParam(range){if(range.dataset.advanced)return;range.dataset.advanced='1';const k=range.dataset.k,ctrl=range.closest('.ctrl');if(!ctrl)return;const labelEl=ctrl.querySelector('label'),valueEl=ctrl.querySelector('.val');const top=document.createElement('div');top.className='ctrlTop';if(labelEl)top.appendChild(labelEl);const num=document.createElement('input');num.type='number';num.className='paramNumber';num.min=range.min;num.max=range.max;num.step=range.step;num.value=range.value;num.dataset.paramNumber=k;if(valueEl)valueEl.style.display='none';top.appendChild(num);ctrl.prepend(top);const hint=document.createElement('small');hint.className='paramHint';hint.textContent=paramHelp[k]||`Adjust ${label(k).toLowerCase()}.`;range.after(hint);range.title=hint.textContent;num.title=hint.textContent;num.setAttribute('aria-label',`${label(k)} value`);range.setAttribute('aria-label',label(k));num.addEventListener('input',()=>{range.value=num.value;range.dispatchEvent(new Event('input',{bubbles:true}));renderActiveEffects()});range.addEventListener('input',()=>{num.value=range.value;renderActiveEffects()})
+  function enhanceParam(range){
+    if(range.dataset.advanced)return;
+    const k=range.dataset.k,ctrl=range.closest('.ctrl');
+    if(!ctrl)return;
+    range.dataset.advanced='1';
+    const title=ctrl.querySelector('label');
+    const top=document.createElement('div');
+    top.className='ctrlTop';
+    const num=document.createElement('input');
+    num.type='number';num.className='paramNumber';num.dataset.paramNumber=k;
+    for(const key of ['min','max','step','value'])num[key]=range[key];
+    title.htmlFor=range.id='slider-'+k;
+    top.append(title,num);ctrl.prepend(top);
+    ctrl.querySelector('.val').hidden=true;
+    const hint=document.createElement('small');
+    hint.className='paramHint';hint.id='hint-'+k;
+    hint.textContent=paramHelp[k]||`Adjust ${label(k).toLowerCase()}.`;
+    range.after(hint);
+    for(const el of [range,num]){
+      el.title=hint.textContent;
+      el.setAttribute('aria-describedby',hint.id);
+    }
+    num.setAttribute('aria-label',label(k)+' value');
+    for(const el of ctrl.querySelectorAll('.mini [title],.sweep [title]')){
+      el.setAttribute('aria-label',label(k)+' '+el.title);
+    }
+    for(const btn of ctrl.querySelectorAll('[data-sweep]')){
+      btn.setAttribute('aria-label',label(k)+' sweep '+(btn.dataset.dir==='1'?'up':'down'));
+    }
+    // Preserve incomplete input such as a minus sign until it is a number.
+    num.addEventListener('blur',()=>{num.value=range.value});
+    num.addEventListener('input',()=>{
+      if(!Number.isFinite(num.valueAsNumber))return;
+      range.value=num.value;
+      range.dispatchEvent(new Event('input',{bubbles:true}));
+    });
   }
   document.querySelectorAll('.group').forEach(enhanceRack);document.querySelectorAll('input[data-k]').forEach(enhanceParam);document.querySelectorAll('.check').forEach(ch=>{const k=ch.querySelector('[data-bool]')?.dataset.bool;if(k){ch.title=paramHelp[k]||`Toggle ${label(k).toLowerCase()}.`;ch.addEventListener('input',renderActiveEffects)}});
 
   function syncNumeric(){document.querySelectorAll('[data-param-number]').forEach(n=>{const k=n.dataset.paramNumber;if(document.activeElement!==n)n.value=Number.isFinite(+s[k])?s[k]:base[k]})}
-  function renderActiveEffects(){if(!controlsAdv.activeEffects)return;const active=[];for(const k in defaults){const group=keyGroup[k];if(group&&groupEnabled[group]===false)continue;const v=base[k],d=defaults[k],on=typeof d==='boolean'?!!v:Math.abs((+v||0)-(+d||0))>(ranges[k]?.[2]||.01)*.51;if(on)active.push(`${label(k)} ${typeof v==='boolean'?'on':(+v).toFixed((ranges[k]?.[2]||1)<1?1:0)}`)}controlsAdv.activeEffects.innerHTML='';if(!active.length){const x=document.createElement('span');x.className='effectChip muted';x.textContent='No active FX';controlsAdv.activeEffects.appendChild(x);return}active.slice(0,24).forEach(text=>{const x=document.createElement('span');x.className='effectChip';x.textContent=text;controlsAdv.activeEffects.appendChild(x)});if(active.length>24){const x=document.createElement('span');x.className='effectChip muted';x.textContent=`+${active.length-24} more`;controlsAdv.activeEffects.appendChild(x)}}
+  let lastActive='';
+  function renderActiveEffects(){
+    const list=controlsAdv.activeEffects;
+    if(!list)return;
+    const active=[];
+    for(const k in defaults){
+      if(groupEnabled[keyGroup[k]]===false)continue;
+      const v=base[k],step=paramStep(k);
+      const changed=typeof v==='boolean'?v!==defaults[k]:Math.abs(v-defaults[k])>step*.51;
+      if(changed)active.push(label(k)+' '+(typeof v==='boolean'?'on':v.toFixed(step<1?1:0)));
+    }
+    const key=active.join('|');
+    if(key===lastActive)return;
+    lastActive=key;
+    list.replaceChildren();
+    const add=(text,muted=false)=>{
+      const chip=document.createElement('span');
+      chip.className=muted?'effectChip muted':'effectChip';
+      chip.textContent=text;list.appendChild(chip);
+    };
+    if(!active.length)add('No active FX',true);
+    for(const text of active.slice(0,24))add(text);
+    if(active.length>24)add('+'+(active.length-24)+' more',true);
+  }
   controlsAdv.configMode?.addEventListener('change',()=>document.getElementById('app').classList.toggle('simpleConfig',controlsAdv.configMode.value==='simple'));
   function filterEffects(){const q=controlsAdv.effectSearch.value.trim().toLowerCase();let count=0;document.querySelectorAll('.group').forEach(g=>{let any=false;g.querySelectorAll('.ctrl,.check').forEach(row=>{const match=!q||g.dataset.group.toLowerCase().includes(q)||row.textContent.toLowerCase().includes(q)||row.querySelector('[title]')?.title.toLowerCase().includes(q);row.classList.toggle('hiddenBySearch',!match);any ||= match});g.classList.toggle('hiddenBySearch',!any);if(any)count++;if(q){if(g.dataset.beforeSearch==null)g.dataset.beforeSearch=String(!g.classList.contains('collapsed'));if(any)setRackExpanded(g,true)}else if(g.dataset.beforeSearch!=null){setRackExpanded(g,g.dataset.beforeSearch==='true');delete g.dataset.beforeSearch}});const status=byId('effectSearchStatus');status.hidden=!q;status.textContent=count?`${count} matching ${count===1?'rack':'racks'}`:'No effects match. Try color, glitch or glow.';byId('clearEffectSearch').hidden=!q}
   controlsAdv.effectSearch?.addEventListener('input',filterEffects);
@@ -203,19 +299,45 @@
   controlsAdv.expandRacksBtn?.addEventListener('click',()=>document.querySelectorAll('.group').forEach(g=>setRackExpanded(g,true)));controlsAdv.collapseRacksBtn?.addEventListener('click',()=>document.querySelectorAll('.group').forEach(g=>setRackExpanded(g,false)));
 
   const USER_PRESET_KEY='circuitbend.userPresets.v1';
-  function readUserPresets(){try{return JSON.parse(localStorage.getItem(USER_PRESET_KEY)||'{}')||{}}catch{return{}}}
-  function writeUserPresets(v){localStorage.setItem(USER_PRESET_KEY,JSON.stringify(v));refreshUserPresets()}
+  function readUserPresets(){
+    try{
+      const data=JSON.parse(localStorage.getItem(USER_PRESET_KEY)||'{}');
+      return Object.assign(Object.create(null),data);
+    }catch{return Object.create(null)}
+  }
+  function writeUserPresets(v){
+    try{
+      localStorage.setItem(USER_PRESET_KEY,JSON.stringify(v));
+      refreshUserPresets();
+      return true;
+    }catch{
+      mediaStatus('Could not save this look in browser storage. Save a project file instead.',true);
+      return false;
+    }
+  }
   function refreshUserPresets(){if(!controlsAdv.userPresetSelect)return;const all=readUserPresets(),old=controlsAdv.userPresetSelect.value;controlsAdv.userPresetSelect.innerHTML='<option value="">User preset…</option>';Object.keys(all).sort().forEach(name=>{const o=document.createElement('option');o.value=name;o.textContent=name;controlsAdv.userPresetSelect.appendChild(o)});if(all[old])controlsAdv.userPresetSelect.value=old}
-  function saveUserPreset(){const name=(controlsAdv.userPresetName.value||'').trim();if(!name)return;const all=readUserPresets();all[name]={fxMix,base:{...base},groupEnabled:{...groupEnabled},generator:{prompt:promptEl.value,seed:seedEl.value,mode:genMode.value,engine:genEngine.value,motion:genMotion.value,w:+genW.value,h:+genH.value,cell:+cellSize.value,speed:+genSpeed.value},advanced:exportAdvancedState()};writeUserPresets(all);controlsAdv.userPresetSelect.value=name}
-  function applyUserPreset(){const p=readUserPresets()[controlsAdv.userPresetSelect.value];if(!p)return;pushUndo();setFxMix(p.fxMix);base={...defaults,...p.base};s={...base};groupEnabled={...groupEnabled,...p.groupEnabled};if(p.generator){promptEl.value=p.generator.prompt||'';seedEl.value=p.generator.seed||seedEl.value;genMode.value=p.generator.mode||genMode.value;genEngine.value=p.generator.engine||genEngine.value;genMotion.value=p.generator.motion||genMotion.value;genW.value=p.generator.w||genW.value;genH.value=p.generator.h||genH.value;cellSize.value=p.generator.cell||cellSize.value;genSpeed.value=p.generator.speed??genSpeed.value}importAdvancedState(p.advanced);sync(true);syncNumeric();startGenerated(false);renderActiveEffects()}
+  function saveUserPreset(){
+    const name=controlsAdv.userPresetName.value.trim();
+    if(!name){controlsAdv.userPresetName.focus();return}
+    const all=readUserPresets();
+    all[name]=snapshot();
+    if(writeUserPresets(all))controlsAdv.userPresetSelect.value=name;
+  }
+  function applyUserPreset(){
+    const p=readUserPresets()[controlsAdv.userPresetSelect.value];
+    if(!p)return;
+    restoreSnapshot(p);
+    commitEdit();
+    renderActiveEffects();
+  }
   function deleteUserPreset(){const name=controlsAdv.userPresetSelect.value;if(!name)return;const all=readUserPresets();delete all[name];writeUserPresets(all)}
   controlsAdv.userPresetSave?.addEventListener('click',saveUserPreset);controlsAdv.userPresetApply?.addEventListener('click',applyUserPreset);controlsAdv.userPresetDelete?.addEventListener('click',deleteUserPreset);refreshUserPresets();
 
   function exportAdvancedState(){return{paletteMode:controlsAdv.paletteMode?.value,paletteShift:+(controlsAdv.paletteShift?.value||0),palette:[controlsAdv.palette1?.value,controlsAdv.palette2?.value,controlsAdv.palette3?.value,controlsAdv.palette4?.value],overlay:{enabled:!!controlsAdv.overlayEnabled?.checked,blend:controlsAdv.overlayBlend?.value,opacity:+(controlsAdv.overlayOpacity?.value||.5),fit:controlsAdv.overlayFit?.value,scale:+(controlsAdv.overlayScale?.value||1),rotate:+(controlsAdv.overlayRotate?.value||0),x:+(controlsAdv.overlayX?.value||0),y:+(controlsAdv.overlayY?.value||0)},canvas:{sizePreset:controlsAdv.sizePreset?.value,aspectLock:!!controlsAdv.aspectLock?.checked,renderBudget:+(controlsAdv.renderBudget?.value||2),previewZoom:+(controlsAdv.previewZoom?.value||100),pixelPreview:!!controlsAdv.pixelPreview?.checked},configMode:controlsAdv.configMode?.value}}
-  function setValue(el,v){if(el&&v!=null)el.value=String(v)}
-  function importAdvancedState(a){if(!a)return;setValue(controlsAdv.paletteMode,a.paletteMode);setValue(controlsAdv.paletteShift,a.paletteShift);if(Array.isArray(a.palette))[controlsAdv.palette1,controlsAdv.palette2,controlsAdv.palette3,controlsAdv.palette4].forEach((el,i)=>setValue(el,a.palette[i]));const o=a.overlay||{};if(controlsAdv.overlayEnabled)controlsAdv.overlayEnabled.checked=!!o.enabled;setValue(controlsAdv.overlayBlend,o.blend);setValue(controlsAdv.overlayOpacity,o.opacity);setValue(controlsAdv.overlayFit,o.fit);setValue(controlsAdv.overlayScale,o.scale);setValue(controlsAdv.overlayRotate,o.rotate);setValue(controlsAdv.overlayX,o.x);setValue(controlsAdv.overlayY,o.y);const c=a.canvas||{};setValue(controlsAdv.sizePreset,c.sizePreset);if(controlsAdv.aspectLock&&c.aspectLock!=null)controlsAdv.aspectLock.checked=!!c.aspectLock;setValue(controlsAdv.renderBudget,c.renderBudget);setValue(controlsAdv.previewZoom,c.previewZoom);if(controlsAdv.pixelPreview&&c.pixelPreview!=null)controlsAdv.pixelPreview.checked=!!c.pixelPreview;setValue(controlsAdv.configMode,a.configMode);canvas.style.width=`${controlsAdv.previewZoom?.value||100}%`;canvas.closest('.preview')?.classList.toggle('pixelPreview',!!controlsAdv.pixelPreview?.checked);document.getElementById('app').classList.toggle('simpleConfig',controlsAdv.configMode?.value==='simple');resize();updateAdvancedState()}
+  function setValue(el,v){if(!el||v==null)return;if(el.tagName==='SELECT')setSelect(el,v);else if(['string','number'].includes(typeof v))el.value=String(v)}
+  function importAdvancedState(a){if(!a)return;setValue(controlsAdv.paletteMode,a.paletteMode);setValue(controlsAdv.paletteShift,a.paletteShift);if(Array.isArray(a.palette))[controlsAdv.palette1,controlsAdv.palette2,controlsAdv.palette3,controlsAdv.palette4].forEach((el,i)=>setValue(el,a.palette[i]));const o=a.overlay||{};if(controlsAdv.overlayEnabled)controlsAdv.overlayEnabled.checked=!!o.enabled;setValue(controlsAdv.overlayBlend,o.blend);setValue(controlsAdv.overlayOpacity,o.opacity);setValue(controlsAdv.overlayFit,o.fit);setValue(controlsAdv.overlayScale,o.scale);setValue(controlsAdv.overlayRotate,o.rotate);setValue(controlsAdv.overlayX,o.x);setValue(controlsAdv.overlayY,o.y);aspectRatio=(+genW.value||512)/(+genH.value||512);const c=a.canvas||{};setValue(controlsAdv.sizePreset,c.sizePreset);if(controlsAdv.aspectLock&&c.aspectLock!=null)controlsAdv.aspectLock.checked=!!c.aspectLock;setValue(controlsAdv.renderBudget,c.renderBudget);setValue(controlsAdv.previewZoom,c.previewZoom);if(controlsAdv.pixelPreview&&c.pixelPreview!=null)controlsAdv.pixelPreview.checked=!!c.pixelPreview;setValue(controlsAdv.configMode,a.configMode);canvas.style.width=`${controlsAdv.previewZoom?.value||100}%`;canvas.closest('.preview')?.classList.toggle('pixelPreview',!!controlsAdv.pixelPreview?.checked);document.getElementById('app').classList.toggle('simpleConfig',controlsAdv.configMode?.value==='simple');resize();updateAdvancedState()}
   function updateAdvancedState(){updateResolutionReadout();renderActiveEffects()}
-  window.circuitbendAdvanced={exportState:exportAdvancedState,importState:importAdvancedState,drawOverlay,applySourcePreset,exportFullResolution};
+  window.circuitbendAdvanced={exportState:exportAdvancedState,importState:importAdvancedState,drawOverlay,syncInspector(){syncNumeric();renderActiveEffects()},applySourcePreset,exportFullResolution};
 
-  controlsAdv.configMode?.dispatchEvent(new Event('change'));controlsAdv.pixelPreview?.dispatchEvent(new Event('change'));controlsAdv.previewZoom?.dispatchEvent(new Event('input'));updateAdvancedState();setInterval(()=>{syncNumeric();renderActiveEffects();updateResolutionReadout()},500);
+  controlsAdv.configMode?.dispatchEvent(new Event('change'));controlsAdv.pixelPreview?.dispatchEvent(new Event('change'));controlsAdv.previewZoom?.dispatchEvent(new Event('input'));updateAdvancedState();
 })();

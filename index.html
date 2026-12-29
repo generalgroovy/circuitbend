@@ -12,14 +12,19 @@
 <div class="app" id="app">
 <header class="top">
   <div class="brand">
-    <h1>Circuitbend Sandbox</h1>
-    <div class="sub">Procedural images &amp; media effects</div>
+    <svg width="42" height="42" class="brandMark" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 13h8l6 6h6l6-6h6M4 26h8l6-6m6 0 6 6h6M12 6l6 6h5l5-6M12 33l6-6h5l5 6"/>
+      <path stroke="#ff9a76" d="M4 9v8m32 5v8"/>
+    </svg>
+    <h1>Circuitbend <span>Sandbox</span></h1>
+    <div class="sub">Procedural art &amp; media effects</div>
   </div>
   <div class="actions">
     <label class="filebtn">Open media<input id="file" type="file" accept="video/*,image/*"></label>
     <button id="playBtn">Play/Pause</button>
     <button id="fullBtn">Fullscreen</button>
-    <button id="undoBtn" disabled title="Nothing to undo">Undo</button>
+    <button id="undoBtn" disabled aria-keyshortcuts="Control+z Meta+z" title="Nothing to undo">Undo</button>
+    <button id="redoBtn" disabled aria-keyshortcuts="Control+Shift+z Meta+Shift+z Control+y" title="Nothing to redo">Redo</button>
     <button id="resetBtn">Reset FX</button>
     <button id="randomBtn">Randomize FX · mild</button>
     <button id="chaosBtn">Randomize FX · full</button>
@@ -44,7 +49,7 @@
       <video id="video" loop muted playsinline></video>
       <img id="image" alt="Uploaded source">
       <canvas id="sourceCanvas"></canvas>
-      <canvas id="canvas"></canvas>
+      <canvas id="canvas" role="img" aria-label="Processed artwork"></canvas>
       <div id="placeholder" class="placeholder">Generate a source, apply a reference preset, or load media.</div>
     </div>
     <div class="status">
@@ -84,9 +89,9 @@
         <label>Generator<select id="genEngine"><option value="math">Math field</option><option value="cellular">Cellular</option><option value="reference">Imported reference</option><option value="gradient">Gradient / ramp</option><option value="primitives">Geometry / sprites</option><option value="calibration">Calibration / test card</option><option value="waveform">Waveform / scope</option><option value="mandala">Mandala / radial</option><option value="textsheet">Text / glyph sheet</option><option value="noise">Noise / texture</option></select></label>
         <label>Motion<select id="genMotion"><option value="drift">Drift</option><option value="pulse">Pulse</option><option value="orbit">Orbit</option><option value="wave">Wave</option><option value="static">Static</option></select></label>
         <label>Seed<input id="seed" type="text" value="circuitbend"></label>
-        <label>Width<input id="genW" type="number" min="64" max="4096" step="16" value="512"></label>
-        <label>Height<input id="genH" type="number" min="64" max="4096" step="16" value="512"></label>
-        <label>Cell / glyph size<input id="cellSize" type="number" min="2" max="32" value="8"></label>
+        <label>Width<input id="genW" type="number" min="64" max="4096" step="16" value="1152"></label>
+        <label>Height<input id="genH" type="number" min="64" max="4096" step="16" value="640"></label>
+        <label>Cell / glyph size<input id="cellSize" type="number" min="2" max="32" value="4"></label>
         <label>Motion speed<input id="genSpeed" type="number" min="0" max="4" step=".05" value="1"></label>
       </div>
       </details>
@@ -204,6 +209,7 @@
   </aside>
 </main>
 </div>
+<script src="editor-state.js"></script>
 <script src="main.js"></script>
 <script src="project.js"></script>
 <script src="advanced.js"></script>
